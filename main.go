@@ -72,6 +72,7 @@ func handleMeta(presets *Presets) http.HandlerFunc {
 		writeJSON(w, http.StatusOK, metaResponse{
 			Version: FormatVersion,
 			Limits: map[string]int{
+				"maxRacks":    MaxRacks,
 				"maxRackU":    MaxRackU,
 				"maxNics":     MaxNICs,
 				"maxPsus":     MaxPSUs,
@@ -112,21 +113,26 @@ func handleValidate(presets *Presets) http.HandlerFunc {
 }
 
 // handleExport takes the app state as a session file and returns the requested
-// scope as a download.
+// scope (?scope=components|rack|session, plus &rack=<id> for a rack) as a download.
 func handleExport(presets *Presets) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		scope := FileType(r.URL.Query().Get("scope"))
+		q := r.URL.Query()
+		scope := FileType(q.Get("scope"))
 		var state File
 		if err := decodeBody(w, r, &state); err != nil {
 			writeJSON(w, http.StatusBadRequest, validateResponse{Errors: []string{err.Error()}})
 			return
 		}
-		out, errs := BuildExport(scope, state, presets)
+		out, errs := BuildExport(scope, q.Get("rack"), state, presets)
 		if len(errs) > 0 {
 			writeJSON(w, http.StatusBadRequest, validateResponse{Errors: errs})
 			return
 		}
-		name := fmt.Sprintf("rack-planner-%s-%s.json", scope, time.Now().Format("2006-01-02"))
+		what := string(scope)
+		if out.Rack != nil {
+			what += "-" + slug(out.Rack.Name)
+		}
+		name := fmt.Sprintf("rack-planner-%s-%s.json", what, time.Now().Format("2006-01-02"))
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 		writeJSON(w, http.StatusOK, out)
 	}

@@ -44,7 +44,11 @@ func loadPresets(data []byte) (*Presets, error) {
 	return p, nil
 }
 
-type validator struct{ errs []string }
+type validator struct {
+	errs []string
+	// Rack and placement IDs must be unique across the whole file.
+	rackIDs, placementIDs map[string]bool
+}
 
 func (v *validator) addf(path, format string, args ...any) {
 	switch {
@@ -63,6 +67,17 @@ func (v *validator) id(path, id string) {
 	}
 }
 
+// unique records id in seen and reports it if it was already there.
+func (v *validator) unique(path, id string, seen map[string]bool) {
+	if id == "" {
+		return
+	}
+	if seen[id] {
+		v.addf(path, "duplicate id %q", id)
+	}
+	seen[id] = true
+}
+
 func (v *validator) text(path, field, s string, required bool, max int) {
 	if required && s == "" {
 		v.addf(path, "%s is required", field)
@@ -77,12 +92,13 @@ func (v *validator) intRange(path, field string, n, min, max int) {
 	}
 }
 
-// Validate checks f and returns a normalized copy; f itself is not modified.
-// Components whose ID matches a preset are dropped from the result, because the
-// built-in definition always wins over a copy carried in a file.
+// Validate checks f and returns a normalized copy in the current format; f
+// itself is not modified. Components whose ID matches a preset are dropped
+// from the result, because the built-in definition always wins over a copy
+// carried in a file.
 func Validate(f File, presets *Presets) (File, []string) {
-	v := &validator{}
-	out := File{Type: f.Type, Version: f.Version, Components: []Component{}}
+	v := &validator{rackIDs: map[string]bool{}, placementIDs: map[string]bool{}}
+	out := File{Type: f.Type, Version: FormatVersion, Components: []Component{}}
 
 	switch f.Type {
 	case TypeComponents, TypeRack, TypeSession:
@@ -107,19 +123,14 @@ func Validate(f File, presets *Presets) (File, []string) {
 	for _, p := range presets.List {
 		defs[p.ID] = p
 	}
-	seen := map[string]bool{}
+	componentIDs := map[string]bool{}
 	for i, c := range f.Components {
 		c = normalizeComponent(c)
 		path := fmt.Sprintf("components[%d]", i)
 		if c.Name != "" {
 			path += fmt.Sprintf(" (%s)", c.Name)
 		}
-		if c.ID != "" {
-			if seen[c.ID] {
-				v.addf(path, "duplicate id %q", c.ID)
-			}
-			seen[c.ID] = true
-		}
+		v.unique(path, c.ID, componentIDs)
 		if _, ok := presets.Get(c.ID); ok {
 			continue
 		}
@@ -130,19 +141,38 @@ func Validate(f File, presets *Presets) (File, []string) {
 		}
 	}
 
-	switch {
-	case f.Type == TypeComponents && f.Rack != nil:
-		v.addf("rack", "a components file cannot contain a rack")
-	case f.Type == TypeRack && f.Rack == nil:
-		v.addf("rack", "missing")
-	}
-	if f.Rack != nil && f.Type != TypeComponents {
-		r := normalizeRack(*f.Rack)
-		v.rack(r, defs)
-		sort.SliceStable(r.Placements, func(i, j int) bool {
-			return r.Placements[i].StartU < r.Placements[j].StartU
-		})
-		out.Rack = &r
+	switch f.Type {
+	case TypeComponents:
+		if f.Rack != nil || len(f.Racks) > 0 {
+			v.addf("rack", "a components file cannot contain racks")
+		}
+	case TypeRack:
+		if len(f.Racks) > 0 {
+			v.addf("racks", `a rack file holds one rack, under "rack"`)
+		}
+		if f.Rack == nil {
+			v.addf("rack", "missing")
+		} else {
+			r := v.rack("rack", *f.Rack, defs)
+			out.Rack = &r
+		}
+	case TypeSession:
+		racks := f.Racks
+		if f.Rack != nil {
+			// Version 1 sessions held a single rack; upgrade them.
+			if f.Version == 1 && len(f.Racks) == 0 {
+				racks = []Rack{*f.Rack}
+			} else {
+				v.addf("rack", `sessions list their racks under "racks"`)
+			}
+		}
+		if len(racks) > MaxRacks {
+			v.addf("racks", "%d racks is more than the limit of %d", len(racks), MaxRacks)
+		}
+		out.Racks = make([]Rack, 0, len(racks))
+		for i, r := range racks {
+			out.Racks = append(out.Racks, v.rack(fmt.Sprintf("racks[%d]", i), r, defs))
+		}
 	}
 	return out, v.errs
 }
@@ -162,10 +192,18 @@ func (v *validator) component(path string, c Component) {
 	v.intRange(path, "powerW", c.PowerW, 0, MaxPowerW)
 }
 
-func (v *validator) rack(r Rack, defs map[string]Component) {
-	v.id("rack", r.ID)
-	v.text("rack", "name", r.Name, true, MaxNameLen)
-	v.intRange("rack", "heightU", r.HeightU, 1, MaxRackU)
+// rack checks one rack and returns its normalized form, placements sorted by
+// position. path is "rack" or "racks[i]"; it prefixes every error.
+func (v *validator) rack(path string, r Rack, defs map[string]Component) Rack {
+	r = normalizeRack(r)
+	at := path
+	if r.Name != "" {
+		at += fmt.Sprintf(" (%s)", r.Name)
+	}
+	v.id(at, r.ID)
+	v.unique(at, r.ID, v.rackIDs)
+	v.text(at, "name", r.Name, true, MaxNameLen)
+	v.intRange(at, "heightU", r.HeightU, 1, MaxRackU)
 	rackOK := r.HeightU >= 1 && r.HeightU <= MaxRackU
 
 	// occupied[u] holds the index+1 of the placement mounted at U u (0 = free).
@@ -173,24 +211,18 @@ func (v *validator) rack(r Rack, defs map[string]Component) {
 	if rackOK {
 		occupied = make([]int, r.HeightU+1)
 	}
-	seen := map[string]bool{}
 	for i, p := range r.Placements {
-		path := fmt.Sprintf("rack.placements[%d]", i)
+		ppath := fmt.Sprintf("%s.placements[%d]", path, i)
 		if p.Label != "" {
-			path += fmt.Sprintf(" (%s)", p.Label)
+			ppath += fmt.Sprintf(" (%s)", p.Label)
 		}
-		v.id(path, p.ID)
-		if p.ID != "" {
-			if seen[p.ID] {
-				v.addf(path, "duplicate id %q", p.ID)
-			}
-			seen[p.ID] = true
-		}
-		v.text(path, "label", p.Label, false, MaxLabelLen)
+		v.id(ppath, p.ID)
+		v.unique(ppath, p.ID, v.placementIDs)
+		v.text(ppath, "label", p.Label, false, MaxLabelLen)
 
 		def, ok := defs[p.ComponentID]
 		if !ok {
-			v.addf(path, "componentId %q does not match any component", p.ComponentID)
+			v.addf(ppath, "componentId %q does not match any component", p.ComponentID)
 			continue
 		}
 		if !rackOK || def.HeightU < 1 || def.HeightU > MaxRackU {
@@ -198,13 +230,13 @@ func (v *validator) rack(r Rack, defs map[string]Component) {
 		}
 		top := p.StartU + def.HeightU - 1
 		if p.StartU < 1 || top > r.HeightU {
-			v.addf(path, "%s (%dU) at U%d does not fit in a %dU rack", def.Name, def.HeightU, p.StartU, r.HeightU)
+			v.addf(ppath, "%s (%dU) at U%d does not fit in a %dU rack", def.Name, def.HeightU, p.StartU, r.HeightU)
 			continue
 		}
 		overlap := false
 		for u := p.StartU; u <= top; u++ {
 			if other := occupied[u]; other != 0 {
-				v.addf(path, "overlaps rack.placements[%d] at U%d", other-1, u)
+				v.addf(ppath, "overlaps %s.placements[%d] at U%d", path, other-1, u)
 				overlap = true
 				break
 			}
@@ -215,6 +247,10 @@ func (v *validator) rack(r Rack, defs map[string]Component) {
 			}
 		}
 	}
+	sort.SliceStable(r.Placements, func(i, j int) bool {
+		return r.Placements[i].StartU < r.Placements[j].StartU
+	})
+	return r
 }
 
 func normalizeComponent(c Component) Component {
@@ -250,8 +286,9 @@ func normalizeRack(r Rack) Rack {
 	return r
 }
 
-// BuildExport validates the app state (a session) and returns the file for scope.
-func BuildExport(scope FileType, state File, presets *Presets) (File, []string) {
+// BuildExport validates the app state (a session) and returns the file for
+// scope. For the rack scope, rackID says which rack.
+func BuildExport(scope FileType, rackID string, state File, presets *Presets) (File, []string) {
 	switch scope {
 	case TypeComponents, TypeRack, TypeSession:
 	default:
@@ -268,28 +305,41 @@ func BuildExport(scope FileType, state File, presets *Presets) (File, []string) 
 	case TypeComponents:
 		out.Components = norm.Components
 	case TypeRack:
-		if norm.Rack == nil {
-			return File{}, []string{"rack: there is no rack to export"}
+		r := findRack(norm.Racks, rackID)
+		if r == nil {
+			if rackID == "" {
+				return File{}, []string{"rack: say which rack to export"}
+			}
+			return File{}, []string{fmt.Sprintf("rack: no rack with id %q", rackID)}
 		}
-		out.Rack = norm.Rack
-		used := usedIDs(norm.Rack)
+		out.Rack = r
+		used := usedIDs(*r)
 		out.Components = []Component{}
 		for _, c := range norm.Components {
 			if used[c.ID] {
 				out.Components = append(out.Components, c)
 			}
 		}
-		out.Components = append(out.Components, usedPresets(norm.Rack, presets)...)
+		out.Components = append(out.Components, usedPresets(presets, *r)...)
 	case TypeSession:
-		out.Rack = norm.Rack
-		out.Components = append(norm.Components, usedPresets(norm.Rack, presets)...)
+		out.Racks = norm.Racks
+		out.Components = append(norm.Components, usedPresets(presets, norm.Racks...)...)
 	}
 	return out, nil
 }
 
-func usedIDs(r *Rack) map[string]bool {
+func findRack(racks []Rack, id string) *Rack {
+	for i := range racks {
+		if racks[i].ID == id {
+			return &racks[i]
+		}
+	}
+	return nil
+}
+
+func usedIDs(racks ...Rack) map[string]bool {
 	used := map[string]bool{}
-	if r != nil {
+	for _, r := range racks {
 		for _, p := range r.Placements {
 			used[p.ComponentID] = true
 		}
@@ -297,9 +347,9 @@ func usedIDs(r *Rack) map[string]bool {
 	return used
 }
 
-// usedPresets returns, in preset order, the presets that r references.
-func usedPresets(r *Rack, presets *Presets) []Component {
-	used := usedIDs(r)
+// usedPresets returns, in preset order, the presets that the racks reference.
+func usedPresets(presets *Presets, racks ...Rack) []Component {
+	used := usedIDs(racks...)
 	out := []Component{}
 	for _, p := range presets.List {
 		if used[p.ID] {
@@ -307,4 +357,21 @@ func usedPresets(r *Rack, presets *Presets) []Component {
 		}
 	}
 	return out
+}
+
+// slug turns a name into a lowercase, filename-safe fragment such as "rack-a".
+func slug(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
+			b.WriteByte('-')
+		}
+	}
+	if s := strings.TrimSuffix(b.String(), "-"); s != "" {
+		return s
+	}
+	return "unnamed"
 }

@@ -1,6 +1,6 @@
 {
   "type": "components",
-  "version": 1,
+  "version": 2,
   "components": [
     {
       "id": "preset:cisco-isr4331",

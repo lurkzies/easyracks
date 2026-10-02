@@ -17,6 +17,8 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
   </svg>
 
@@ -170,6 +172,10 @@
         <span class="field-label">Label</span>
         <input id="placement-label" class="input" maxlength="64" autocomplete="off" placeholder="e.g. web-01">
       </label>
+      <label id="placement-rack-field" class="field">
+        <span class="field-label">Rack</span>
+        <select id="placement-rack" class="input"></select>
+      </label>
       <label class="field">
         <span class="field-label">Position (bottom U)</span>
         <input id="placement-start" class="input" type="number" min="1" step="1" required>
@@ -199,10 +205,7 @@
     <form method="dialog">
       <h2 id="confirm-title"></h2>
       <p id="confirm-message"></p>
-      <div class="dialog-actions">
-        <button class="btn btn-outline" value="cancel" autofocus>Cancel</button>
-        <button id="confirm-ok" class="btn btn-primary" value="confirm"></button>
-      </div>
+      <div id="confirm-actions" class="dialog-actions"></div>
     </form>
   </dialog>
 

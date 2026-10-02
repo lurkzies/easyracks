@@ -5,15 +5,16 @@
 
 const STORAGE_KEY = 'rackplanner.session';
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+const FORMAT_VERSION = 2;
 
 const app = {
-  meta: { version: 1, limits: {}, categories: [], presets: [] }, // from GET /api/meta
+  meta: { version: FORMAT_VERSION, limits: {}, categories: [], presets: [] }, // from GET /api/meta
   metaLoaded: false,
   state: emptyState(),
 };
 
 function emptyState() {
-  return { version: 1, components: [], rack: null };
+  return { version: FORMAT_VERSION, components: [], racks: [] };
 }
 
 // ---- Persistence ----
@@ -22,10 +23,12 @@ function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (saved && typeof saved === 'object') {
+      // Before multiple racks, the session held a single "rack".
+      const racks = Array.isArray(saved.racks) ? saved.racks : saved.rack ? [saved.rack] : [];
       return {
-        version: 1,
+        version: FORMAT_VERSION,
         components: Array.isArray(saved.components) ? saved.components : [],
-        rack: sanitizeRack(saved.rack),
+        racks: racks.map(sanitizeRack).filter(Boolean),
       };
     }
   } catch {
@@ -57,11 +60,12 @@ function update(change) {
 // ---- Lookups and rack geometry ----
 
 const hasUserComponents = () => app.state.components.length > 0;
-const hasRack = () => app.state.rack !== null;
-const isEmpty = () => !hasUserComponents() && !hasRack();
+const hasRacks = () => app.state.racks.length > 0;
+const isEmpty = () => !hasUserComponents() && !hasRacks();
 
 const limit = (name, fallback) => app.meta.limits[name] ?? fallback;
-const isPreset = (id) => app.meta.presets.some((c) => c.id === id);
+const maxRacks = () => limit('maxRacks', 50);
+const atRackLimit = () => app.state.racks.length >= maxRacks();
 const categoryColor = (id) => app.meta.categories.find((c) => c.id === id)?.color ?? '#4b5563';
 
 // Stands in for a placement whose component can't be found (e.g. presets not loaded yet).
@@ -71,10 +75,21 @@ function findComponent(id) {
   return app.state.components.find((c) => c.id === id) ?? app.meta.presets.find((c) => c.id === id);
 }
 
+const rackById = (id) => app.state.racks.find((r) => r.id === id);
 const componentOf = (p) => findComponent(p.componentId) ?? UNKNOWN_COMPONENT;
 const heightOf = (p) => componentOf(p).heightU;
 const topOf = (p) => p.startU + heightOf(p) - 1;
-const placementsOf = (componentId) => app.state.rack?.placements.filter((p) => p.componentId === componentId) ?? [];
+const placementsOf = (componentId) =>
+  app.state.racks.flatMap((r) => r.placements).filter((p) => p.componentId === componentId);
+
+// locatePlacement finds a placement by ID (IDs are unique across racks) and its rack.
+function locatePlacement(id) {
+  for (const rack of app.state.racks) {
+    const p = rack.placements.find((x) => x.id === id);
+    if (p) return { rack, p };
+  }
+  return null;
+}
 
 function placementName(p) {
   const { name } = componentOf(p);
@@ -83,6 +98,12 @@ function placementName(p) {
 
 function uRange(from, to) {
   return from === to ? `U${from}` : `U${from}–U${to}`;
+}
+
+// where describes a position, naming the rack when there's more than one.
+function where(rack, startU, topU) {
+  const us = uRange(startU, topU);
+  return app.state.racks.length > 1 ? `${rack.name}, ${us}` : us;
 }
 
 function rackStats(rack) {
@@ -112,11 +133,13 @@ function freeRunFrom(rack, u) {
   return n;
 }
 
-// fitProblem explains why a component of heightU can't have its bottom at startU, or returns ''.
+// fitProblem explains why a component of heightU can't have its bottom at
+// startU in rack, or returns ''. ignoreId skips the placement being moved.
 function fitProblem(rack, heightU, startU, ignoreId = null) {
   const top = startU + heightU - 1;
   if (startU < 1) return 'The bottom position must be U1 or higher.';
-  if (top > rack.heightU) return `It would need ${uRange(startU, top)}, but the rack ends at U${rack.heightU}.`;
+  if (heightU > rack.heightU) return `It's ${heightU}U, taller than ${rack.name} (${rack.heightU}U).`;
+  if (top > rack.heightU) return `It would need ${uRange(startU, top)}, but ${rack.name} ends at U${rack.heightU}.`;
   const other = rack.placements.find((p) => p.id !== ignoreId && p.startU <= top && topOf(p) >= startU);
   if (!other) return '';
   return `It would overlap ${placementName(other)} at ${uRange(Math.max(other.startU, startU), Math.min(topOf(other), top))}.`;
@@ -142,19 +165,47 @@ function formatRanges(us) {
   return parts.join(', ');
 }
 
-// firstConflict checks the whole layout using heightFn for each placement's
+// firstConflict checks one rack's layout using heightFn for each placement's
 // height, and describes the first overlap or overflow, or returns ''.
 function firstConflict(rack, heightFn) {
   const occ = new Array(rack.heightU + 1).fill(null);
   for (const p of [...rack.placements].sort((a, b) => a.startU - b.startU)) {
     const top = p.startU + heightFn(p) - 1;
-    if (top > rack.heightU) return `${placementName(p)} would extend past the top of the rack (U${rack.heightU}).`;
+    if (top > rack.heightU) return `${placementName(p)} would extend past the top of ${rack.name} (U${rack.heightU}).`;
     for (let u = p.startU; u <= top; u++) {
-      if (occ[u]) return `${placementName(occ[u])} and ${placementName(p)} would overlap at U${u}.`;
+      if (occ[u]) return `${placementName(occ[u])} and ${placementName(p)} would overlap at U${u} in ${rack.name}.`;
       occ[u] = p;
     }
   }
   return '';
+}
+
+// nextRackName suggests "Rack A" through "Rack Z", then "Rack 27" and up.
+function nextRackName() {
+  const taken = new Set(app.state.racks.map((r) => r.name));
+  for (let i = 0; ; i++) {
+    const name = i < 26 ? `Rack ${String.fromCharCode(65 + i)}` : `Rack ${i + 1}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
+// uniqueRackName returns name, or "name (2)", "name (3)", … if it's taken.
+function uniqueRackName(name) {
+  const taken = new Set(app.state.racks.map((r) => r.name));
+  if (!taken.has(name)) return name;
+  for (let n = 2; ; n++) {
+    if (!taken.has(`${name} (${n})`)) return `${name} (${n})`;
+  }
+}
+
+// copyRack gives a rack (and every placement in it) fresh IDs.
+function copyRack(rack, name = rack.name) {
+  return {
+    id: newId('r'),
+    name,
+    heightU: rack.heightU,
+    placements: rack.placements.map((p) => ({ ...p, id: newId('p') })),
+  };
 }
 
 // ---- DOM helpers ----
@@ -188,8 +239,8 @@ function icon(id) {
   return svg;
 }
 
-function iconButton(iconId, label, onclick, extraClass = '') {
-  return el('button', { type: 'button', class: `icon-btn ${extraClass}`, 'aria-label': label, title: label, onclick },
+function iconButton(iconId, label, onclick, { extraClass = '', disabled = false } = {}) {
+  return el('button', { type: 'button', class: `icon-btn ${extraClass}`, 'aria-label': label, title: label, disabled, onclick },
     icon(iconId));
 }
 
@@ -225,6 +276,11 @@ function inkFor(hex) {
   return (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) ? '#111827' : '#ffffff';
 }
 
+function scrollRackIntoView(id) {
+  document.querySelector(`.rack-wrap[data-rack-id="${CSS.escape(id)}"]`)
+    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 // ---- Rendering ----
 
 function render() {
@@ -235,7 +291,7 @@ function render() {
 
 function renderActions() {
   setDisabled($('#btn-export'), isEmpty(), 'Nothing to export yet');
-  setDisabled($('#btn-create-rack'), hasRack(), 'This prototype supports one rack');
+  setDisabled($('#btn-create-rack'), atRackLimit(), `A session can have up to ${maxRacks()} racks`);
   setDisabled($('#btn-clear'), isEmpty(), 'Nothing to clear');
   if (isEmpty()) closeExportMenu();
 }
@@ -247,9 +303,11 @@ function setDisabled(button, disabled, reason) {
 
 function renderLibrary() {
   $('#library').replaceChildren(
-    hasRack() ? el('p', { class: 'lib-hint' }, 'Drag a component onto the rack to place it.') : null,
-    libraryGroup('Built-in presets', app.meta.presets, true, app.metaLoaded ? 'No presets available.' : 'Loading…'),
-    libraryGroup('Your components', app.state.components, false, 'None yet. Use Create Component to add one.'),
+    ...[
+      hasRacks() ? el('p', { class: 'lib-hint' }, 'Drag a component onto a rack to place it.') : null,
+      libraryGroup('Built-in presets', app.meta.presets, true, app.metaLoaded ? 'No presets available.' : 'Loading…'),
+      libraryGroup('Your components', app.state.components, false, 'None yet. Use Create Component to add one.'),
+    ].filter(Boolean),
   );
 }
 
@@ -263,54 +321,95 @@ function libraryGroup(title, components, builtin, emptyText) {
 }
 
 function libraryItem(c, builtin) {
-  const inRack = placementsOf(c.id).length;
+  const placed = placementsOf(c.id).length;
   const actions = builtin
     ? [iconButton('i-copy', `Duplicate ${c.name}`, () => openComponentDialog('duplicate', c))]
     : [
       iconButton('i-edit', `Edit ${c.name}`, () => openComponentDialog('edit', c)),
       iconButton('i-copy', `Duplicate ${c.name}`, () => openComponentDialog('duplicate', c)),
-      iconButton('i-trash', `Delete ${c.name}`, () => deleteComponent(c.id), 'danger'),
+      iconButton('i-trash', `Delete ${c.name}`, () => deleteComponent(c.id), { extraClass: 'danger' }),
     ];
   return el('li', {
     class: 'lib-item',
-    'data-drag': hasRack(),
+    'data-drag': hasRacks(),
     onpointerdown: (e) => {
-      if (!e.target.closest('.icon-btn')) beginPress(e, { componentId: c.id, placementId: null });
+      if (!e.target.closest('.icon-btn')) beginPress(e, { componentId: c.id, placementId: null, rackId: null });
     },
   },
     el('span', { class: 'swatch', style: { background: c.color }, 'aria-hidden': 'true' }),
     el('div', { class: 'lib-text' },
       el('div', { class: 'lib-name' }, c.name),
-      el('div', { class: 'lib-specs' }, specLine(c), inRack ? ` · ${inRack} in rack` : ''),
+      el('div', { class: 'lib-specs' }, specLine(c), placed ? ` · ${placed} placed` : ''),
     ),
     el('div', { class: 'lib-actions' }, actions),
   );
 }
 
 function renderCanvas() {
-  const { rack } = app.state;
-  $('#canvas-empty').hidden = rack !== null;
-  $('#rack-view').replaceChildren(...(rack ? [rackView(rack)] : []));
+  const { racks } = app.state;
+  $('#canvas-empty').hidden = racks.length > 0;
+  $('#rack-view').replaceChildren(...(racks.length ? [
+    canvasBar(),
+    el('div', { class: 'rack-row' }, racks.map(rackView), addRackTile()),
+  ] : []));
 }
 
-function rackView(rack) {
-  const stats = rackStats(rack);
-  return el('div', { class: 'rack-wrap' },
-    el('header', { class: 'rack-header' },
-      el('div', {},
-        el('h1', { class: 'rack-title' }, rack.name),
-        el('p', { class: 'rack-stats' },
-          `${stats.usedU} of ${rack.heightU}U used · ${stats.freeU}U free · ${stats.powerW.toLocaleString()} W`),
-      ),
-      el('button', { type: 'button', class: 'btn btn-outline btn-sm', onclick: () => openRackDialog(rack) },
-        icon('i-edit'), 'Edit rack'),
-    ),
-    el('div', { class: 'rack-legend', 'aria-hidden': 'true' },
+// canvasBar holds the NIC/PSU legend and, with several racks, totals across them.
+function canvasBar() {
+  const { racks } = app.state;
+  let totals = null;
+  if (racks.length > 1) {
+    const sum = { heightU: 0, usedU: 0, freeU: 0, powerW: 0 };
+    for (const r of racks) {
+      const s = rackStats(r);
+      sum.heightU += r.heightU;
+      sum.usedU += s.usedU;
+      sum.freeU += s.freeU;
+      sum.powerW += s.powerW;
+    }
+    totals = el('span', { class: 'canvas-totals' },
+      `${plural(racks.length, 'rack')} · ${sum.usedU} of ${sum.heightU}U used · ${sum.freeU}U free · ${sum.powerW.toLocaleString()} W`);
+  }
+  return el('div', { class: 'canvas-bar' },
+    totals,
+    el('span', { class: 'rack-legend', 'aria-hidden': 'true' },
       el('span', {}, el('i', { class: 'nic' }), 'NIC'),
       el('span', {}, el('i', { class: 'psu' }), 'PSU'),
     ),
+  );
+}
+
+function rackView(rack, index, racks) {
+  const stats = rackStats(rack);
+  const many = racks.length > 1;
+  return el('section', { class: 'rack-wrap', 'data-rack-id': rack.id, 'aria-label': rack.name },
+    el('header', { class: 'rack-header' },
+      el('div', { class: 'rack-heading' },
+        el('h2', { class: 'rack-title' }, rack.name),
+        el('p', { class: 'rack-stats' },
+          `${stats.usedU} of ${rack.heightU}U used · ${stats.freeU}U free · ${stats.powerW.toLocaleString()} W`),
+      ),
+      el('div', { class: 'rack-actions' },
+        many && iconButton('i-left', `Move ${rack.name} left`, () => moveRack(rack.id, -1), { disabled: index === 0 }),
+        many && iconButton('i-right', `Move ${rack.name} right`, () => moveRack(rack.id, 1), { disabled: index === racks.length - 1 }),
+        iconButton('i-copy', `Duplicate ${rack.name}`, () => duplicateRack(rack.id), { disabled: atRackLimit() }),
+        el('button', { type: 'button', class: 'btn btn-outline btn-sm', 'aria-label': `Edit ${rack.name}`, onclick: () => openRackDialog(rack) },
+          icon('i-edit'), 'Edit'),
+      ),
+    ),
     rackGrid(rack),
   );
+}
+
+function addRackTile() {
+  const full = atRackLimit();
+  return el('button', {
+    type: 'button',
+    class: 'add-rack',
+    disabled: full,
+    title: full ? `A session can have up to ${maxRacks()} racks` : null,
+    onclick: () => openRackDialog(),
+  }, icon('i-plus'), 'Add rack');
 }
 
 // The rack is a CSS grid with one row per U; the top row is the highest U.
@@ -328,39 +427,40 @@ function rackGrid(rack) {
       el('span', { class: 'u-num', 'aria-hidden': 'true', style: { gridColumn: '1', gridRow } }, String(u)),
       el('span', { class: 'u-num', 'aria-hidden': 'true', style: { gridColumn: '5', gridRow } }, String(u)),
     );
-    if (!occ[u]) cells.push(emptySlot(u, gridRow));
+    if (!occ[u]) cells.push(emptySlot(rack, u, gridRow));
   }
   for (const p of rack.placements) cells.push(mountedUnit(rack, p, rowOf));
   return el('div', {
     class: 'rack',
     role: 'group',
+    'data-rack-id': rack.id,
     'aria-label': `${rack.name}, ${rack.heightU}U`,
     style: { gridTemplateRows: `repeat(${rack.heightU}, var(--u))` },
   }, cells);
 }
 
-function emptySlot(u, gridRow) {
+function emptySlot(rack, u, gridRow) {
   return el('button', {
     type: 'button',
     class: 'slot',
     style: { gridColumn: '3', gridRow },
-    'aria-label': `Add component at U${u}`,
-    onclick: () => openPicker(u),
+    'aria-label': `Add component to ${rack.name} at U${u}`,
+    onclick: () => openPicker(rack.id, u),
   }, icon('i-plus'), el('span', { class: 'slot-hint' }, `Add at U${u}`));
 }
 
 function mountedUnit(rack, p, rowOf) {
   const c = componentOf(p);
   const top = Math.min(topOf(p), rack.heightU);
-  const where = uRange(p.startU, top);
+  const at = uRange(p.startU, top);
   return el('button', {
     type: 'button',
     class: unitClass(c),
     style: { ...unitColors(c), gridColumn: '3', gridRow: `${rowOf(top)} / span ${top - p.startU + 1}` },
-    title: `${placementName(p)} · ${where}\n${specLine(c)}`,
-    'aria-label': `${placementName(p)}, ${where}. Edit placement.`,
+    title: `${placementName(p)} · ${at}\n${specLine(c)}`,
+    'aria-label': `${placementName(p)}, ${rack.name} ${at}. Edit placement.`,
     onclick: () => openPlacementDialog(p.id),
-    onpointerdown: (e) => beginPress(e, { componentId: p.componentId, placementId: p.id }),
+    onpointerdown: (e) => beginPress(e, { componentId: p.componentId, placementId: p.id, rackId: rack.id }),
   }, unitFace(c, p.label));
 }
 
@@ -395,7 +495,7 @@ function unitFace(c, label) {
 // ---- Export menu ----
 
 function exportOptions() {
-  const { components, rack } = app.state;
+  const { components, racks } = app.state;
   return [
     {
       scope: 'components',
@@ -403,37 +503,41 @@ function exportOptions() {
       detail: components.length ? plural(components.length, 'custom component') : 'No custom components',
       enabled: components.length > 0,
     },
-    {
+    'separator',
+    ...racks.map((r) => ({
       scope: 'rack',
-      label: 'Rack',
-      detail: rack ? `${rack.name} · ${rack.heightU}U` : 'No rack yet',
-      enabled: rack !== null,
-    },
+      rackId: r.id,
+      label: r.name,
+      detail: `Rack · ${r.heightU}U · ${r.placements.length} placed`,
+      enabled: true,
+    })),
+    racks.length ? 'separator' : null,
     {
       scope: 'session',
       label: 'Full session',
-      detail: 'Components and rack together',
+      detail: 'All components and racks together',
       enabled: !isEmpty(),
     },
-  ];
+  ].filter(Boolean);
 }
 
 function openExportMenu() {
   const menu = $('#export-menu');
-  menu.replaceChildren(...exportOptions().map((o) =>
-    el('button', {
+  menu.replaceChildren(...exportOptions().map((o) => (o === 'separator'
+    ? el('div', { class: 'menu-sep', role: 'separator' })
+    : el('button', {
       type: 'button',
       class: 'menu-item',
       role: 'menuitem',
       disabled: !o.enabled,
       onclick: () => {
         closeExportMenu();
-        exportScope(o.scope);
+        exportScope(o.scope, o.rackId);
       },
     },
       el('span', {}, o.label),
       el('span', { class: 'menu-detail' }, o.detail),
-    )));
+    ))));
   menu.hidden = false;
   $('#btn-export').setAttribute('aria-expanded', 'true');
   menu.querySelector('.menu-item:not(:disabled)')?.focus();
@@ -461,28 +565,38 @@ function onExportMenuKeydown(e) {
 
 // ---- Dialogs and toasts ----
 
-// confirmDialog resolves to true when the user confirms.
-function confirmDialog({ title, message, confirmLabel = 'Confirm', danger = false }) {
+// choiceDialog shows a message with Cancel plus the given choices
+// ({ value, label, danger }) and resolves to the chosen value, or null.
+function choiceDialog({ title, message, choices }) {
   const dialog = $('#confirm-dialog');
   $('#confirm-title').textContent = title;
   $('#confirm-message').textContent = message;
-  const ok = $('#confirm-ok');
-  ok.textContent = confirmLabel;
-  ok.classList.toggle('btn-primary', !danger);
-  ok.classList.toggle('btn-danger', danger);
+  $('#confirm-actions').replaceChildren(
+    el('button', { class: 'btn btn-outline', value: 'cancel', autofocus: true }, 'Cancel'),
+    ...choices.map((c) => el('button', { class: `btn ${c.danger ? 'btn-danger' : 'btn-primary'}`, value: c.value }, c.label)),
+  );
   dialog.returnValue = '';
   dialog.showModal();
   // Resolve from the button press itself rather than waiting for the dialog's
   // 'close' event; 'close' still covers Escape. A promise settles only once.
   return new Promise((resolve) => {
     const form = dialog.querySelector('form');
-    const onSubmit = (e) => resolve(e.submitter?.value === 'confirm');
+    const onSubmit = (e) => {
+      const value = e.submitter?.value;
+      resolve(value && value !== 'cancel' ? value : null);
+    };
     form.addEventListener('submit', onSubmit);
     dialog.addEventListener('close', () => {
       form.removeEventListener('submit', onSubmit);
-      resolve(false);
+      resolve(null);
     }, { once: true });
   });
+}
+
+// confirmDialog resolves to true when the user confirms.
+async function confirmDialog({ title, message, confirmLabel = 'Confirm', danger = false }) {
+  const choice = await choiceDialog({ title, message, choices: [{ value: 'confirm', label: confirmLabel, danger }] });
+  return choice === 'confirm';
 }
 
 function showErrors(title, message, errors = []) {
@@ -498,16 +612,16 @@ function toast(message, kind = 'info') {
   setTimeout(() => node.remove(), kind === 'error' ? 6000 : 3500);
 }
 
-// ---- Rack dialog ----
+// ---- Racks: dialog, duplicate, reorder ----
 
-let editingRack = false;
+let editingRackId = null;
 
 function openRackDialog(rack = null) {
-  editingRack = rack !== null;
-  $('#rack-dialog-title').textContent = editingRack ? 'Edit rack' : 'Create rack';
-  $('#rack-submit').textContent = editingRack ? 'Save' : 'Create rack';
-  $('#rack-delete').hidden = !editingRack;
-  $('#rack-name').value = rack?.name ?? 'Rack A';
+  editingRackId = rack?.id ?? null;
+  $('#rack-dialog-title').textContent = rack ? `Edit ${rack.name}` : 'Create rack';
+  $('#rack-submit').textContent = rack ? 'Save' : 'Create rack';
+  $('#rack-delete').hidden = !rack;
+  $('#rack-name').value = rack?.name ?? nextRackName();
   $('#rack-height').value = rack?.heightU ?? 42;
   $('#rack-height').max = limit('maxRackU', 60);
   showFormError('#rack-error', '');
@@ -530,11 +644,14 @@ function rackFormError(name, heightU) {
   if (!Number.isInteger(heightU) || heightU < 1 || heightU > maxU) {
     return `Height must be a whole number from 1 to ${maxU}.`;
   }
-  if (editingRack) {
-    const top = Math.max(0, ...app.state.rack.placements.map(topOf));
+  const rack = rackById(editingRackId);
+  if (rack) {
+    const top = Math.max(0, ...rack.placements.map(topOf));
     if (heightU < top) {
       return `Components are mounted up to U${top}. Move or remove them before shrinking the rack below ${top}U.`;
     }
+  } else if (atRackLimit()) {
+    return `A session can have up to ${maxRacks()} racks.`;
   }
   return '';
 }
@@ -547,17 +664,19 @@ function onRackSubmit(e) {
   showFormError('#rack-error', error);
   if (error) return;
 
-  const editing = editingRack;
+  const rack = rackById(editingRackId);
+  const id = rack?.id ?? newId('r');
   update((s) => {
-    if (editing) Object.assign(s.rack, { name, heightU });
-    else s.rack = { id: newId('r'), name, heightU, placements: [] };
+    if (rack) Object.assign(rack, { name, heightU });
+    else s.racks.push({ id, name, heightU, placements: [] });
   });
   $('#rack-dialog').close();
-  toast(editing ? 'Rack updated.' : `Created ${name} (${heightU}U).`);
+  toast(rack ? `Saved ${name}.` : `Created ${name} (${heightU}U).`);
+  scrollRackIntoView(id);
 }
 
 async function deleteRack() {
-  const { rack } = app.state;
+  const rack = rackById(editingRackId);
   const n = rack.placements.length;
   const ok = await confirmDialog({
     title: `Delete "${rack.name}"?`,
@@ -570,9 +689,33 @@ async function deleteRack() {
   if (!ok) return;
   $('#rack-dialog').close();
   update((s) => {
-    s.rack = null;
+    s.racks = s.racks.filter((r) => r.id !== rack.id);
   });
-  toast('Rack deleted.');
+  toast(`Deleted ${rack.name}.`);
+}
+
+function duplicateRack(id) {
+  if (atRackLimit()) return;
+  const i = app.state.racks.findIndex((r) => r.id === id);
+  const source = app.state.racks[i];
+  const copy = copyRack(source, uniqueRackName(`${source.name} (copy)`));
+  update((s) => {
+    s.racks.splice(i + 1, 0, copy);
+  });
+  toast(`Duplicated ${source.name} as ${copy.name}.`);
+  scrollRackIntoView(copy.id);
+}
+
+function moveRack(id, delta) {
+  const i = app.state.racks.findIndex((r) => r.id === id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= app.state.racks.length) return;
+  update((s) => {
+    [s.racks[i], s.racks[j]] = [s.racks[j], s.racks[i]];
+  });
+  // Re-rendering replaced the button; keep keyboard focus on the moved rack.
+  document.querySelector(`.rack-wrap[data-rack-id="${CSS.escape(id)}"] .icon-btn[aria-label^="Move"]:not(:disabled)`)?.focus();
+  scrollRackIntoView(id);
 }
 
 // ---- Component dialog (create / edit / duplicate) ----
@@ -600,7 +743,9 @@ function openComponentDialog(mode = 'create', source = null) {
   $('#component-dialog-title').textContent = titles[mode];
   $('#comp-submit').textContent = submits[mode];
   const placed = mode === 'edit' ? placementsOf(c.id).length : 0;
-  $('#comp-note').textContent = placed ? `Changes apply to its ${plural(placed, 'placement')} in the rack.` : '';
+  $('#comp-note').textContent = placed === 1
+    ? 'Changes apply to its placement too.'
+    : `Changes apply to all ${placed} of its placements.`;
   $('#comp-note').hidden = !placed;
 
   showFormError('#comp-error', '');
@@ -635,10 +780,12 @@ function componentFormError(c) {
   for (const [label, n, min, max] of ranges) {
     if (!Number.isInteger(n) || n < min || n > max) return `${label} must be a whole number from ${min} to ${max}.`;
   }
-  if (componentForm.mode === 'edit' && app.state.rack) {
+  if (componentForm.mode === 'edit') {
     const { id } = componentForm;
-    const conflict = firstConflict(app.state.rack, (p) => (p.componentId === id ? c.heightU : heightOf(p)));
-    if (conflict) return `That height doesn't fit where it's placed: ${conflict}`;
+    for (const rack of app.state.racks) {
+      const conflict = firstConflict(rack, (p) => (p.componentId === id ? c.heightU : heightOf(p)));
+      if (conflict) return `That height doesn't fit where it's placed: ${conflict}`;
+    }
   }
   return '';
 }
@@ -679,10 +826,13 @@ function onComponentCategoryChange() {
 async function deleteComponent(id) {
   const c = app.state.components.find((x) => x.id === id);
   const n = placementsOf(id).length;
+  const rackCount = app.state.racks.filter((r) => r.placements.some((p) => p.componentId === id)).length;
+  const times = n === 1 ? 'once' : `${n} times`;
   const ok = await confirmDialog({
     title: `Delete "${c.name}"?`,
     message: n
-      ? `It's placed in the rack ${n === 1 ? 'once' : `${n} times`}. Deleting it also removes ${n === 1 ? 'that placement' : 'those placements'}.`
+      ? `It's placed ${times}${rackCount > 1 ? ` across ${rackCount} racks` : ''}. `
+        + `Deleting it also removes ${n === 1 ? 'that placement' : 'those placements'}.`
       : 'It will be removed from your library.',
     confirmLabel: 'Delete',
     danger: true,
@@ -690,30 +840,31 @@ async function deleteComponent(id) {
   if (!ok) return;
   update((s) => {
     s.components = s.components.filter((x) => x.id !== id);
-    if (s.rack) s.rack.placements = s.rack.placements.filter((p) => p.componentId !== id);
+    for (const r of s.racks) r.placements = r.placements.filter((p) => p.componentId !== id);
   });
   toast(`Deleted ${c.name}.`);
 }
 
 // ---- Component picker (opened from an empty U) ----
 
-let pickerU = 1;
+const picker = { rackId: null, u: 1 };
 
-function openPicker(u) {
-  pickerU = u;
-  const run = freeRunFrom(app.state.rack, u);
-  $('#picker-title').textContent = `Add component at U${u}`;
+function openPicker(rackId, u) {
+  Object.assign(picker, { rackId, u });
+  const rack = rackById(rackId);
+  const run = freeRunFrom(rack, u);
+  $('#picker-title').textContent = app.state.racks.length > 1 ? `Add to ${rack.name} at U${u}` : `Add component at U${u}`;
   $('#picker-sub').textContent = `${run}U free from U${u} upward.`;
   $('#picker-label').value = '';
-  renderPickerList(run);
+  renderPickerList(rack, run);
   $('#picker-dialog').showModal();
   $('#picker-label').focus();
 }
 
-function renderPickerList(run) {
+function renderPickerList(rack, run) {
   const items = [
-    ...app.meta.presets.map((c) => pickItem(c, run, true)),
-    ...app.state.components.map((c) => pickItem(c, run, false)),
+    ...app.meta.presets.map((c) => pickItem(rack, c, run, true)),
+    ...app.state.components.map((c) => pickItem(rack, c, run, false)),
   ];
   if (!app.state.components.length) {
     items.push(el('p', { class: 'picker-empty' }, 'Want something else? Use Create Component in the sidebar.'));
@@ -721,11 +872,10 @@ function renderPickerList(run) {
   $('#picker-list').replaceChildren(...items);
 }
 
-function pickItem(c, run, builtin) {
-  const top = pickerU + c.heightU - 1;
+function pickItem(rack, c, run, builtin) {
   let reason = '';
   if (c.heightU > run) {
-    reason = pickerU + run - 1 === app.state.rack.heightU
+    reason = picker.u + run - 1 === rack.heightU
       ? `Needs ${c.heightU}U, only ${run}U left at the top of the rack`
       : `Needs ${c.heightU}U, only ${run}U free here`;
   }
@@ -735,47 +885,60 @@ function pickItem(c, run, builtin) {
       el('span', { class: 'pick-name' }, c.name, builtin ? el('span', { class: 'badge' }, 'Built-in') : null),
       el('span', { class: 'pick-specs' }, specLine(c)),
     ),
-    el('span', { class: 'pick-side' }, reason || uRange(pickerU, top)),
+    el('span', { class: 'pick-side' }, reason || uRange(picker.u, picker.u + c.heightU - 1)),
   );
 }
 
 function placeComponent(c) {
   $('#picker-dialog').close();
-  addPlacement(c, pickerU, $('#picker-label').value.trim());
+  addPlacement(picker.rackId, c, picker.u, $('#picker-label').value.trim());
 }
 
-function addPlacement(c, startU, label) {
-  update((s) => {
-    s.rack.placements.push({ id: newId('p'), componentId: c.id, startU, ...(label && { label }) });
+function addPlacement(rackId, c, startU, label) {
+  const rack = rackById(rackId);
+  update(() => {
+    rack.placements.push({ id: newId('p'), componentId: c.id, startU, ...(label && { label }) });
   });
-  const where = uRange(startU, startU + c.heightU - 1);
-  toast(label ? `Placed ${label} at ${where}.` : `Placed ${c.name} at ${where}. Click it to add a label.`);
+  const at = where(rack, startU, startU + c.heightU - 1);
+  toast(label ? `Placed ${label} at ${at}.` : `Placed ${c.name} at ${at}. Click it to add a label.`);
 }
 
-function movePlacement(id, startU) {
-  const p = app.state.rack.placements.find((x) => x.id === id);
-  if (!p || p.startU === startU) return;
+// movePlacement moves a placement to startU in rack toRackId (possibly another rack),
+// optionally changing its label too.
+function movePlacement(id, toRackId, startU, label = undefined) {
+  const { rack: from, p } = locatePlacement(id);
+  const to = rackById(toRackId);
+  const moved = from !== to || p.startU !== startU;
+  if (!moved && (label === undefined || label === (p.label ?? ''))) return;
   update(() => {
     p.startU = startU;
+    if (label !== undefined) {
+      if (label) p.label = label;
+      else delete p.label;
+    }
+    if (from !== to) {
+      from.placements = from.placements.filter((x) => x !== p);
+      to.placements.push(p);
+    }
   });
-  toast(`Moved ${placementName(p)} to ${uRange(startU, topOf(p))}.`);
+  toast(moved ? `Moved ${placementName(p)} to ${where(to, startU, topOf(p))}.` : `Saved ${placementName(p)}.`);
 }
 
 // ---- Placement dialog (label, move, remove) ----
 
 let placementId = null;
 
-const currentPlacement = () => app.state.rack.placements.find((p) => p.id === placementId);
-
 function openPlacementDialog(id) {
   placementId = id;
-  const p = currentPlacement();
+  const { rack, p } = locatePlacement(id);
   const c = componentOf(p);
   $('#placement-title').textContent = c.name;
   $('#placement-sub').textContent = specLine(c);
   $('#placement-label').value = p.label ?? '';
+  $('#placement-rack').replaceChildren(...app.state.racks.map((r) => el('option', { value: r.id }, r.name)));
+  $('#placement-rack').value = rack.id;
+  $('#placement-rack-field').hidden = app.state.racks.length < 2;
   $('#placement-start').value = p.startU;
-  $('#placement-start').max = app.state.rack.heightU;
   showFormError('#placement-error', '');
   updatePlacementHint();
   $('#placement-dialog').showModal();
@@ -783,61 +946,57 @@ function openPlacementDialog(id) {
 }
 
 function updatePlacementHint() {
-  const p = currentPlacement();
+  const { p } = locatePlacement(placementId);
+  const target = rackById($('#placement-rack').value);
   const h = heightOf(p);
   const start = Number($('#placement-start').value);
-  const spots = formatRanges(validStarts(app.state.rack, h, p.id)) || 'none';
+  $('#placement-start').max = target.heightU;
+  const spots = formatRanges(validStarts(target, h, p.id)) || 'none';
   const occupies = Number.isInteger(start) && start >= 1 ? `Occupies ${uRange(start, start + h - 1)}. ` : '';
-  $('#placement-hint').textContent = `${occupies}Free bottom positions for this ${h}U unit: ${spots}.`;
+  const inRack = app.state.racks.length > 1 ? ` in ${target.name}` : '';
+  $('#placement-hint').textContent = `${occupies}Free bottom positions for this ${h}U unit${inRack}: ${spots}.`;
 }
 
 function onPlacementSubmit(e) {
   e.preventDefault();
-  const p = currentPlacement();
-  const label = $('#placement-label').value.trim();
+  const { p } = locatePlacement(placementId);
+  const target = rackById($('#placement-rack').value);
   const startU = Number($('#placement-start').value);
   const error = Number.isInteger(startU)
-    ? fitProblem(app.state.rack, heightOf(p), startU, p.id)
+    ? fitProblem(target, heightOf(p), startU, p.id)
     : 'The position must be a whole number.';
   showFormError('#placement-error', error);
   if (error) return;
-
-  const moved = startU !== p.startU;
-  update(() => {
-    p.startU = startU;
-    if (label) p.label = label;
-    else delete p.label;
-  });
   $('#placement-dialog').close();
-  toast(moved ? `Moved ${placementName(p)} to ${uRange(startU, topOf(p))}.` : `Saved ${placementName(p)}.`);
+  movePlacement(p.id, target.id, startU, $('#placement-label').value.trim());
 }
 
 function removePlacement() {
-  const p = currentPlacement();
-  const name = placementName(p);
-  update((s) => {
-    s.rack.placements = s.rack.placements.filter((x) => x.id !== p.id);
+  const { rack, p } = locatePlacement(placementId);
+  update(() => {
+    rack.placements = rack.placements.filter((x) => x !== p);
   });
   $('#placement-dialog').close();
-  toast(`Removed ${name} from the rack.`);
+  toast(`Removed ${placementName(p)} from ${rack.name}.`);
 }
 
 // ---- Drag and drop ----
-// Placed units can be dragged to a new position, and library components can be
-// dragged onto the rack. Pointer events (rather than the HTML5 drag API) make
-// mouse, pen and touch behave the same. A touch drag starts with a long press,
-// so an ordinary swipe still scrolls the page.
+// Placed units can be dragged to a new position, in the same rack or another,
+// and library components can be dragged onto a rack. Pointer events (rather
+// than the HTML5 drag API) make mouse, pen and touch behave the same. A touch
+// drag starts with a long press, so an ordinary swipe still scrolls the page.
 
 const DRAG_THRESHOLD_PX = 5;
 const LONG_PRESS_MS = 350;
 const TOUCH_SLOP_PX = 10;
+const DROP_MARGIN_PX = 16;
 const AUTOSCROLL_EDGE_PX = 48;
 
 let drag = null;
 let autoScrollFrame = 0;
 
 function beginPress(e, item) {
-  if (e.button !== 0 || drag || !app.state.rack) return;
+  if (e.button !== 0 || drag || !hasRacks()) return;
   drag = {
     ...item,
     source: e.currentTarget,
@@ -850,7 +1009,8 @@ function beginPress(e, item) {
     active: false,
     cancelled: false,
     target: null,
-    scrollSpeed: 0,
+    scrollX: 0,
+    scrollY: 0,
   };
   if (drag.touch) drag.pressTimer = setTimeout(activateDrag, LONG_PRESS_MS);
   document.addEventListener('pointermove', onDragMove);
@@ -878,12 +1038,17 @@ function onDragMove(e) {
 
 function activateDrag() {
   const c = findComponent(drag.componentId) ?? UNKNOWN_COMPONENT;
-  const p = drag.placementId ? app.state.rack.placements.find((x) => x.id === drag.placementId) : null;
+  const p = drag.placementId ? locatePlacement(drag.placementId)?.p : null;
   drag.active = true;
   drag.heightU = c.heightU;
   drag.originU = p?.startU ?? null;
   // Keep the grabbed spot under the pointer: how many Us above the unit's bottom it was picked up.
-  drag.grabOffset = p ? Math.min(Math.max(pointerU(drag.startY) - p.startU, 0), c.heightU - 1) : 0;
+  if (p) {
+    const rackEl = rackElement(drag.rackId);
+    drag.grabOffset = Math.min(Math.max(pointerU(rackEl, rackById(drag.rackId), drag.startY) - p.startU, 0), c.heightU - 1);
+  } else {
+    drag.grabOffset = 0;
+  }
   try {
     drag.source.setPointerCapture(drag.pointerId);
   } catch {
@@ -903,29 +1068,33 @@ function activateDrag() {
   updateDragTarget();
 }
 
-// pointerU converts a viewport y coordinate to a rack U (it may fall outside 1..heightU).
-function pointerU(y) {
-  const { heightU } = app.state.rack;
-  const bay = $('#rack-view .bay').getBoundingClientRect();
-  return heightU - Math.floor((y - bay.top) / (bay.height / heightU));
+const rackElement = (id) => document.querySelector(`#rack-view .rack[data-rack-id="${CSS.escape(id)}"]`);
+
+// pointerU converts a viewport y coordinate to a U in rack (it may fall outside 1..heightU).
+function pointerU(rackEl, rack, y) {
+  const bay = rackEl.querySelector('.bay').getBoundingClientRect();
+  return rack.heightU - Math.floor((y - bay.top) / (bay.height / rack.heightU));
+}
+
+// rackUnderPointer returns the rack element the pointer is over (with a small margin), or null.
+function rackUnderPointer() {
+  for (const rackEl of document.querySelectorAll('#rack-view .rack')) {
+    const box = rackEl.getBoundingClientRect();
+    if (drag.x > box.left - DROP_MARGIN_PX && drag.x < box.right + DROP_MARGIN_PX
+      && drag.y > box.top - DROP_MARGIN_PX && drag.y < box.bottom + DROP_MARGIN_PX) return rackEl;
+  }
+  return null;
 }
 
 function updateDragTarget() {
-  const { rack } = app.state;
-  const rackEl = $('#rack-view .rack');
-  const box = rackEl.getBoundingClientRect();
-  const margin = 24;
-  const over = drag.x > box.left - margin && drag.x < box.right + margin
-    && drag.y > box.top - margin && drag.y < box.bottom + margin;
+  const rackEl = rackUnderPointer();
+  const rack = rackEl && rackById(rackEl.dataset.rackId);
   drag.target = null;
-  if (over) {
+  if (rack) {
     const h = drag.heightU;
     // Clamp so dragging past either end of the rack snaps to the end.
-    const startU = Math.min(Math.max(pointerU(drag.y) - drag.grabOffset, 1), Math.max(rack.heightU - h + 1, 1));
-    const problem = h > rack.heightU
-      ? `It's ${h}U, taller than the ${rack.heightU}U rack.`
-      : fitProblem(rack, h, startU, drag.placementId);
-    drag.target = { startU, problem };
+    const startU = Math.min(Math.max(pointerU(rackEl, rack, drag.y) - drag.grabOffset, 1), Math.max(rack.heightU - h + 1, 1));
+    drag.target = { rackId: rack.id, startU, problem: fitProblem(rack, h, startU, drag.placementId) };
   }
   renderDragFeedback(rack, rackEl);
 }
@@ -936,18 +1105,18 @@ function renderDragFeedback(rack, rackEl) {
   ghost.classList.toggle('invalid', Boolean(target?.problem));
   const status = ghost.querySelector('.drag-ghost-status');
   if (!target) {
-    status.textContent = drag.placementId ? 'Release to cancel' : 'Drop on the rack to place it';
+    status.textContent = drag.placementId ? 'Release to cancel' : 'Drop on a rack to place it';
     preview.remove();
     return;
   }
   const top = Math.min(target.startU + drag.heightU - 1, rack.heightU);
-  const where = uRange(target.startU, top);
+  const unchanged = target.rackId === drag.rackId && target.startU === drag.originU;
   if (target.problem) status.textContent = target.problem;
-  else status.textContent = target.startU === drag.originU ? 'Current position' : `Drop at ${where}`;
-  preview.textContent = where;
+  else status.textContent = unchanged ? 'Current position' : `Drop at ${where(rack, target.startU, top)}`;
+  preview.textContent = uRange(target.startU, top);
   preview.classList.toggle('invalid', Boolean(target.problem));
   preview.style.gridRow = `${rack.heightU - top + 1} / span ${top - target.startU + 1}`;
-  if (!preview.isConnected) rackEl.append(preview);
+  if (preview.parentElement !== rackEl) rackEl.append(preview);
 }
 
 function onDragEnd(e) {
@@ -958,8 +1127,8 @@ function onDragEnd(e) {
   suppressNextClick();
   if (cancelled || !target) return;
   if (target.problem) toast(`Can't drop there. ${target.problem}`, 'error');
-  else if (placementId) movePlacement(placementId, target.startU);
-  else addPlacement(findComponent(componentId), target.startU, '');
+  else if (placementId) movePlacement(placementId, target.rackId, target.startU);
+  else addPlacement(target.rackId, findComponent(componentId), target.startU, '');
 }
 
 function onDragCancel(e) {
@@ -994,46 +1163,60 @@ function endDrag() {
   drag = null;
 }
 
-// After a drag the browser still fires a click on the dragged unit; swallow it
-// so the placement dialog doesn't open.
+// After a drag the browser may still fire a click on the dragged element;
+// swallow it so the placement dialog doesn't open. If no click comes, the next
+// press ends the suppression, so a later, real click is never eaten.
 function suppressNextClick() {
+  const stop = () => {
+    window.removeEventListener('click', swallow, true);
+    window.removeEventListener('pointerdown', stop, true);
+  };
   const swallow = (e) => {
     e.stopPropagation();
     e.preventDefault();
+    stop();
   };
-  window.addEventListener('click', swallow, { capture: true, once: true });
-  setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+  window.addEventListener('click', swallow, true);
+  window.addEventListener('pointerdown', stop, true);
 }
 
-// The canvas scrolls on wide screens; on narrow ones the page itself does.
-function dragScroller() {
-  const canvas = $('#canvas');
-  return canvas.scrollHeight > canvas.clientHeight + 1 ? canvas : document.scrollingElement;
+// edgeSpeed returns a signed scroll speed (px per frame) when pos is inside
+// [start, end] but within the edge zone, faster closer to the edge; else 0.
+function edgeSpeed(pos, start, end) {
+  if (pos < start || pos > end) return 0;
+  if (pos < start + AUTOSCROLL_EDGE_PX) return -Math.ceil((start + AUTOSCROLL_EDGE_PX - pos) / 3);
+  if (pos > end - AUTOSCROLL_EDGE_PX) return Math.ceil((pos - (end - AUTOSCROLL_EDGE_PX)) / 3);
+  return 0;
 }
 
-// Scroll while the pointer is near the top or bottom edge, faster the closer it gets.
+// Scroll while the pointer is near an edge: sideways along the row of racks,
+// and up/down within the canvas (or the page, on narrow screens).
 function updateAutoScroll() {
-  const scroller = dragScroller();
-  const box = scroller === document.scrollingElement ? { top: 0, bottom: innerHeight } : scroller.getBoundingClientRect();
-  const top = Math.max(box.top, 0) + AUTOSCROLL_EDGE_PX;
-  const bottom = Math.min(box.bottom, innerHeight) - AUTOSCROLL_EDGE_PX;
-  const overshoot = drag.y < top ? drag.y - top : drag.y > bottom ? drag.y - bottom : 0;
-  drag.scroller = scroller;
-  drag.scrollSpeed = Math.max(-24, Math.min(24, Math.round(overshoot / 3)));
-  if (drag.scrollSpeed && !autoScrollFrame) autoScrollFrame = requestAnimationFrame(autoScrollStep);
+  const canvas = $('#canvas');
+  const box = canvas.getBoundingClientRect();
+  const left = Math.max(box.left, 0);
+  const right = Math.min(box.right, innerWidth);
+  const canvasScrollsY = canvas.scrollHeight > canvas.clientHeight + 1;
+  drag.yScroller = canvasScrollsY ? canvas : document.scrollingElement;
+  const [top, bottom] = canvasScrollsY ? [Math.max(box.top, 0), Math.min(box.bottom, innerHeight)] : [0, innerHeight];
+  const insideX = drag.x >= left && drag.x <= right;
+  drag.scrollX = canvas.scrollWidth > canvas.clientWidth + 1 ? edgeSpeed(drag.x, left, right) : 0;
+  drag.scrollY = insideX ? edgeSpeed(drag.y, top, bottom) : 0;
+  if ((drag.scrollX || drag.scrollY) && !autoScrollFrame) autoScrollFrame = requestAnimationFrame(autoScrollStep);
 }
 
 function autoScrollStep() {
   autoScrollFrame = 0;
-  if (!drag?.active || drag.cancelled || !drag.scrollSpeed) return;
-  drag.scroller.scrollBy(0, drag.scrollSpeed);
+  if (!drag?.active || drag.cancelled || !(drag.scrollX || drag.scrollY)) return;
+  if (drag.scrollX) $('#canvas').scrollBy(drag.scrollX, 0);
+  if (drag.scrollY) drag.yScroller.scrollBy(0, drag.scrollY);
   updateDragTarget();
   autoScrollFrame = requestAnimationFrame(autoScrollStep);
 }
 
 // ---- Import / export ----
 
-const sessionFile = (s) => ({ type: 'session', version: 1, components: s.components, rack: s.rack });
+const sessionFile = (s) => ({ type: 'session', version: FORMAT_VERSION, components: s.components, racks: s.racks });
 
 async function postJSON(url, body) {
   return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
@@ -1045,9 +1228,11 @@ async function validateOnServer(text) {
   return res.json();
 }
 
-async function exportScope(scope) {
+async function exportScope(scope, rackId = null) {
+  const query = new URLSearchParams({ scope });
+  if (rackId) query.set('rack', rackId);
   try {
-    const res = await postJSON(`/api/export?scope=${encodeURIComponent(scope)}`, JSON.stringify(sessionFile(app.state)));
+    const res = await postJSON(`/api/export?${query}`, JSON.stringify(sessionFile(app.state)));
     if (!res.ok) {
       const body = await res.json().catch(() => null);
       showErrors("Can't export", 'The current session has problems:', body?.errors ?? [`The server returned ${res.status}.`]);
@@ -1107,11 +1292,19 @@ function mergeComponents(existing, incoming) {
   return { merged, added: incoming.length - updated, updated };
 }
 
+// checkCandidate validates a would-be session on the server before it's applied.
+async function checkCandidate(components, racks, fileName, why) {
+  const check = await validateOnServer(JSON.stringify(sessionFile({ components, racks })));
+  if (!check.ok) showErrors(`Can't import ${fileName}`, why, check.errors);
+  return check.ok;
+}
+
 async function importSession(f, fileName) {
+  const racks = f.racks ?? [];
   if (!isEmpty()) {
     const ok = await confirmDialog({
       title: 'Replace the current session?',
-      message: `${fileName} will replace your rack and custom components. Built-in presets aren't affected.`,
+      message: `${fileName} will replace your racks and custom components. Built-in presets aren't affected.`,
       confirmLabel: 'Replace session',
       danger: true,
     });
@@ -1119,11 +1312,9 @@ async function importSession(f, fileName) {
   }
   update((s) => {
     s.components = f.components;
-    s.rack = f.rack ?? null;
+    s.racks = racks;
   });
-  const parts = [plural(f.components.length, 'component')];
-  if (f.rack) parts.push(`rack "${f.rack.name}"`);
-  toast(`Imported session: ${parts.join(' and ')}.`);
+  toast(`Imported session: ${plural(f.components.length, 'component')} and ${plural(racks.length, 'rack')}.`);
 }
 
 async function importComponents(f, fileName) {
@@ -1132,12 +1323,9 @@ async function importComponents(f, fileName) {
     return;
   }
   const { merged, added, updated } = mergeComponents(app.state.components, f.components);
-  // Updated definitions may change heights of components already in the rack.
-  const check = await validateOnServer(JSON.stringify(sessionFile({ components: merged, rack: app.state.rack })));
-  if (!check.ok) {
-    showErrors(`Can't import ${fileName}`, 'Importing these components would break the current rack:', check.errors);
-    return;
-  }
+  // Updated definitions may change heights of components already in racks.
+  const why = 'Importing these components would break your racks:';
+  if (!await checkCandidate(merged, app.state.racks, fileName, why)) return;
   update((s) => {
     s.components = merged;
   });
@@ -1145,31 +1333,47 @@ async function importComponents(f, fileName) {
 }
 
 async function importRack(f, fileName) {
-  const current = app.state.rack;
-  if (current) {
-    const n = current.placements.length;
-    const ok = await confirmDialog({
-      title: `Replace "${current.name}"?`,
-      message: `${fileName} will replace the current rack${n ? ` and its ${plural(n, 'placed component')}` : ''} `
-        + `with "${f.rack.name}" (${f.rack.heightU}U). Components it uses are added to your library.`,
-      confirmLabel: 'Replace rack',
-      danger: true,
+  const sameName = app.state.racks.find((r) => r.name === f.rack.name);
+  let mode = 'add';
+  if (sameName) {
+    const n = sameName.placements.length;
+    mode = await choiceDialog({
+      title: `"${f.rack.name}" already exists`,
+      message: `${fileName} has a rack with the same name. Replace the existing rack`
+        + `${n ? ` and its ${plural(n, 'placed component')}` : ''}, or add the import as a new rack?`,
+      choices: [
+        { value: 'replace', label: 'Replace', danger: true },
+        { value: 'add', label: 'Add as new rack' },
+      ],
     });
-    if (!ok) return;
+    if (!mode) return;
   }
+  if (mode === 'add' && atRackLimit()) {
+    showErrors(`Can't import ${fileName}`, `A session can have up to ${maxRacks()} racks.`);
+    return;
+  }
+  // Fresh IDs so the import can't clash with racks or placements already here.
+  const incoming = copyRack(f.rack, mode === 'add' ? uniqueRackName(f.rack.name) : f.rack.name);
+  const racks = mode === 'replace'
+    ? app.state.racks.map((r) => (r === sameName ? { ...incoming, id: sameName.id } : r))
+    : [...app.state.racks, incoming];
   const { merged } = mergeComponents(app.state.components, f.components);
+  // The rack's component definitions may change heights in your other racks.
+  if (!await checkCandidate(merged, racks, fileName, 'Importing this rack would break your other racks:')) return;
   update((s) => {
     s.components = merged;
-    s.rack = f.rack;
+    s.racks = racks;
   });
-  toast(`Imported rack "${f.rack.name}" with ${plural(f.rack.placements.length, 'placed component')}.`);
+  const verb = mode === 'replace' ? 'Replaced' : 'Added';
+  toast(`${verb} rack "${incoming.name}" with ${plural(incoming.placements.length, 'placed component')}.`);
+  scrollRackIntoView(mode === 'replace' ? sameName.id : incoming.id);
 }
 
 // ---- Session ----
 
 async function clearSession() {
   const parts = [];
-  if (hasRack()) parts.push(`the rack "${app.state.rack.name}"`);
+  if (hasRacks()) parts.push(plural(app.state.racks.length, 'rack'));
   if (hasUserComponents()) parts.push(plural(app.state.components.length, 'custom component'));
   const ok = await confirmDialog({
     title: 'Clear session?',
@@ -1180,7 +1384,7 @@ async function clearSession() {
   if (!ok) return;
   update((s) => {
     s.components = [];
-    s.rack = null;
+    s.racks = [];
   });
   toast('Session cleared.');
 }

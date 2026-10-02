@@ -1,10 +1,12 @@
 package main
 
-// FormatVersion is the version written to, and accepted from, every JSON file.
-const FormatVersion = 1
+// FormatVersion is the version written to every JSON file. Version 1 files are
+// still accepted; a version 1 session held a single "rack" and is upgraded.
+const FormatVersion = 2
 
 // Limits shared by validation and the frontend (served via /api/meta).
 const (
+	MaxRacks    = 50
 	MaxRackU    = 60
 	MaxNICs     = 1024
 	MaxPSUs     = 32
@@ -53,13 +55,14 @@ type Rack struct {
 
 // File is the envelope for all three export scopes:
 //   - components: Components only
-//   - rack:       Rack plus the definitions it uses
-//   - session:    user Components, presets the rack uses, and the Rack (may be nil)
+//   - rack:       one Rack plus the definitions it uses
+//   - session:    user Components, presets the racks use, and the Racks
 type File struct {
 	Type       FileType    `json:"type"`
 	Version    int         `json:"version"`
 	Components []Component `json:"components"`
-	Rack       *Rack       `json:"rack,omitempty"`
+	Rack       *Rack       `json:"rack,omitempty"`  // rack files, and version 1 sessions
+	Racks      []Rack      `json:"racks,omitempty"` // sessions
 }
 
 type Category struct {

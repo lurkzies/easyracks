@@ -1,16 +1,17 @@
 # Rack Planner
 
-A small web app for planning a server rack. Define your hardware, lay it out in a rack, and import or export everything as JSON.
+A small web app for planning server racks. Define your hardware, lay it out across one or more racks, and import or export everything as JSON.
 
-This is a prototype: one rack per session, working state kept in the browser, and a Go backend that serves the page and validates files.
+This is a prototype: working state is kept in the browser, and a Go backend serves the page and validates files.
 
 ## Features
 
 - **Component library**: name, category, color, height (U), NIC count, PSU count and power draw. Built-in presets for common hardware, plus your own components (create, edit, duplicate, delete).
-- **Rack layout**: one rack from 1 to 60U. Place components with the add button on any empty U, or drag them from the library onto the rack. Placed components show their NICs and PSUs, and the rack header shows Us used and free and total power.
-- **Drag and drop**: drag a placed component to move it; a preview shows where it will land and turns red if it won't fit. Escape cancels a drag, and the rack scrolls when you drag near its edge. On touch screens, press and hold to pick something up.
-- **Placement editing**: click a placed component to label it (e.g. a hostname), move it by U number, or remove it. Overlaps and components that don't fit are refused with a reason.
-- **Import/export**: export the component list, the rack, or the whole session as JSON. Imports are validated by the server before anything changes.
+- **Racks**: up to 50 racks, each 1 to 60U, standing side by side on a common floor. Each rack can be renamed, resized, duplicated (with everything in it), moved left or right, or deleted. With more than one rack, a bar above them shows totals: Us used and free and power across all racks.
+- **Rack layout**: place components with the add button on any empty U, or drag them from the library onto a rack. Placed components show their NICs and PSUs, and each rack's header shows its Us used and free and total power.
+- **Drag and drop**: drag a placed component to move it, within its rack or into another one; a preview shows where it will land and turns red if it won't fit. Escape cancels a drag, and the canvas scrolls when you drag near its edge. On touch screens, press and hold to pick something up.
+- **Placement editing**: click a placed component to label it (e.g. a hostname), move it to another rack or U, or remove it. Overlaps and components that don't fit are refused with a reason.
+- **Import/export**: export the component list, any single rack, or the whole session as JSON. Imports are validated by the server before anything changes.
 - **Autosave**: work is saved in the browser (localStorage) and survives a reload.
 
 ## Requirements
@@ -63,28 +64,33 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 ```json
 {
   "type": "session",
-  "version": 1,
+  "version": 2,
   "components": [
     { "id": "c_8f2a", "name": "Dell R750", "category": "server", "color": "#2563eb",
       "heightU": 2, "nics": 4, "psus": 2, "powerW": 800 }
   ],
-  "rack": {
-    "id": "r_1", "name": "Rack A", "heightU": 42,
-    "placements": [{ "id": "p_01", "componentId": "c_8f2a", "startU": 10, "label": "web-01" }]
-  }
+  "racks": [
+    {
+      "id": "r_1", "name": "Rack A", "heightU": 42,
+      "placements": [{ "id": "p_01", "componentId": "c_8f2a", "startU": 10, "label": "web-01" }]
+    }
+  ]
 }
 ```
 
-- U1 is the bottom of the rack. A component placed at `startU` occupies `startU` through `startU + heightU - 1`.
+- U1 is the bottom of a rack. A component placed at `startU` occupies `startU` through `startU + heightU - 1`.
+- A **session** lists its racks in display order (left to right) under `racks`.
 - A **components** file holds your own components only.
-- A **rack** file also carries the definitions of every component the rack uses, so it can be imported on its own.
+- A **rack** file holds one rack under `rack`, plus the definitions of every component it uses, so it can be imported on its own.
+- Rack and placement IDs are unique across a file.
 - Categories: `server`, `switch`, `router`, `pdu`, `patch-panel`, `other`.
+- Version 1 files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import.
 
 What importing does:
 
 - **Session**: replaces everything (after asking, if you have work).
-- **Components**: merges into your library by ID; imported versions win. It's refused if it would break the current rack.
-- **Rack**: replaces the current rack (after asking) and adds its components to your library.
+- **Components**: merges into your library by ID; imported versions win. It's refused if it would break any of your racks.
+- **Rack**: adds the rack and its components to your session. If a rack with the same name already exists, you're asked whether to replace that rack or add the import as a new one (named e.g. "Rack A (2)"). It's refused if its component definitions would break your other racks.
 - A component with a built-in preset's ID always uses the built-in definition. If the preset doesn't exist in this build, the component is imported as an ordinary one.
 
 ## API
@@ -93,7 +99,7 @@ What importing does:
 |---|---|
 | `GET /api/meta` | Format version, limits, categories and presets |
 | `POST /api/validate` | Checks any file; returns `{ ok, type, errors, normalized }` |
-| `POST /api/export?scope=components\|rack\|session` | Takes the current session and returns the requested file as a download |
+| `POST /api/export?scope=components\|rack\|session` | Takes the current session and returns the requested file as a download. For a rack, add `&rack=<id>`. |
 
 ## Project layout
 
