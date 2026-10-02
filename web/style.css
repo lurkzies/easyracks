@@ -248,6 +248,7 @@ h1, h2, h3 { margin: 0; }
 .lib-name { font-weight: 550; overflow-wrap: anywhere; }
 .lib-specs { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .lib-empty { margin: 2px 10px; font-size: 12.5px; color: var(--text-faint); }
+.lib-hint { margin: 0 10px 4px; font-size: 12px; color: var(--text-faint); }
 
 /* ---- Canvas ---- */
 
@@ -368,7 +369,7 @@ h1, h2, h3 { margin: 0; }
   font: inherit;
   text-align: left;
 }
-button.unit { cursor: pointer; }
+button.unit { cursor: grab; }
 button.unit:hover { filter: brightness(1.1); }
 button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
 .unit-face { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; padding: 0 8px; }
@@ -398,6 +399,55 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   .nics { --port: 4px; gap: 1px; }
   .unit-face { gap: 6px; padding: 0 6px; }
 }
+
+/* ---- Drag and drop ---- */
+
+button.unit, .lib-item[data-drag] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.lib-item[data-drag] { cursor: grab; }
+.lib-item[data-drag] .icon-btn { cursor: pointer; }
+body.dragging, body.dragging * { cursor: grabbing !important; }
+.drag-source { opacity: 0.35; }
+
+.drop-preview {
+  z-index: 2;
+  display: flex;
+  grid-column: 3;
+  align-items: center;
+  justify-content: center;
+  margin: 1px 2px;
+  border: 2px dashed #60a5fa;
+  border-radius: 3px;
+  background: #1e3a5f; /* opaque, so the empty slots' "+" icons don't show through */
+  color: #dbeafe;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.drop-preview.invalid { border-color: #f87171; background: #5b2020; color: #fee2e2; }
+
+.drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 300px;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 12.5px;
+  pointer-events: none;
+}
+.drag-ghost .swatch { margin-top: 3px; }
+.drag-ghost-text { display: flex; flex-direction: column; min-width: 0; }
+.drag-ghost-name { font-weight: 600; }
+.drag-ghost-status { color: var(--text-muted); }
+.drag-ghost.invalid .drag-ghost-status { color: var(--danger-text); }
 
 .preview {
   --u: 26px;

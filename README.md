@@ -7,8 +7,9 @@ This is a prototype: one rack per session, working state kept in the browser, an
 ## Features
 
 - **Component library**: name, category, color, height (U), NIC count, PSU count and power draw. Built-in presets for common hardware, plus your own components (create, edit, duplicate, delete).
-- **Rack layout**: one rack from 1 to 60U, with an add button on every empty U. Placed components show their NICs and PSUs, and the rack header shows Us used and free and total power.
-- **Placement editing**: label each placement (e.g. a hostname), move it to another U, or remove it. Overlaps and components that don't fit are refused with a reason.
+- **Rack layout**: one rack from 1 to 60U. Place components with the add button on any empty U, or drag them from the library onto the rack. Placed components show their NICs and PSUs, and the rack header shows Us used and free and total power.
+- **Drag and drop**: drag a placed component to move it; a preview shows where it will land and turns red if it won't fit. Escape cancels a drag, and the rack scrolls when you drag near its edge. On touch screens, press and hold to pick something up.
+- **Placement editing**: click a placed component to label it (e.g. a hostname), move it by U number, or remove it. Overlaps and components that don't fit are refused with a reason.
 - **Import/export**: export the component list, the rack, or the whole session as JSON. Imports are validated by the server before anything changes.
 - **Autosave**: work is saved in the browser (localStorage) and survives a reload.
 

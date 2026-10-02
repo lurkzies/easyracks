@@ -247,6 +247,7 @@ function setDisabled(button, disabled, reason) {
 
 function renderLibrary() {
   $('#library').replaceChildren(
+    hasRack() ? el('p', { class: 'lib-hint' }, 'Drag a component onto the rack to place it.') : null,
     libraryGroup('Built-in presets', app.meta.presets, true, app.metaLoaded ? 'No presets available.' : 'Loading…'),
     libraryGroup('Your components', app.state.components, false, 'None yet. Use Create Component to add one.'),
   );
@@ -270,7 +271,13 @@ function libraryItem(c, builtin) {
       iconButton('i-copy', `Duplicate ${c.name}`, () => openComponentDialog('duplicate', c)),
       iconButton('i-trash', `Delete ${c.name}`, () => deleteComponent(c.id), 'danger'),
     ];
-  return el('li', { class: 'lib-item' },
+  return el('li', {
+    class: 'lib-item',
+    'data-drag': hasRack(),
+    onpointerdown: (e) => {
+      if (!e.target.closest('.icon-btn')) beginPress(e, { componentId: c.id, placementId: null });
+    },
+  },
     el('span', { class: 'swatch', style: { background: c.color }, 'aria-hidden': 'true' }),
     el('div', { class: 'lib-text' },
       el('div', { class: 'lib-name' }, c.name),
@@ -353,6 +360,7 @@ function mountedUnit(rack, p, rowOf) {
     title: `${placementName(p)} · ${where}\n${specLine(c)}`,
     'aria-label': `${placementName(p)}, ${where}. Edit placement.`,
     onclick: () => openPlacementDialog(p.id),
+    onpointerdown: (e) => beginPress(e, { componentId: p.componentId, placementId: p.id }),
   }, unitFace(c, p.label));
 }
 
@@ -732,13 +740,25 @@ function pickItem(c, run, builtin) {
 }
 
 function placeComponent(c) {
-  const label = $('#picker-label').value.trim();
-  const startU = pickerU;
+  $('#picker-dialog').close();
+  addPlacement(c, pickerU, $('#picker-label').value.trim());
+}
+
+function addPlacement(c, startU, label) {
   update((s) => {
     s.rack.placements.push({ id: newId('p'), componentId: c.id, startU, ...(label && { label }) });
   });
-  $('#picker-dialog').close();
-  toast(`Placed ${label || c.name} at ${uRange(startU, startU + c.heightU - 1)}.`);
+  const where = uRange(startU, startU + c.heightU - 1);
+  toast(label ? `Placed ${label} at ${where}.` : `Placed ${c.name} at ${where}. Click it to add a label.`);
+}
+
+function movePlacement(id, startU) {
+  const p = app.state.rack.placements.find((x) => x.id === id);
+  if (!p || p.startU === startU) return;
+  update(() => {
+    p.startU = startU;
+  });
+  toast(`Moved ${placementName(p)} to ${uRange(startU, topOf(p))}.`);
 }
 
 // ---- Placement dialog (label, move, remove) ----
@@ -800,6 +820,215 @@ function removePlacement() {
   });
   $('#placement-dialog').close();
   toast(`Removed ${name} from the rack.`);
+}
+
+// ---- Drag and drop ----
+// Placed units can be dragged to a new position, and library components can be
+// dragged onto the rack. Pointer events (rather than the HTML5 drag API) make
+// mouse, pen and touch behave the same. A touch drag starts with a long press,
+// so an ordinary swipe still scrolls the page.
+
+const DRAG_THRESHOLD_PX = 5;
+const LONG_PRESS_MS = 350;
+const TOUCH_SLOP_PX = 10;
+const AUTOSCROLL_EDGE_PX = 48;
+
+let drag = null;
+let autoScrollFrame = 0;
+
+function beginPress(e, item) {
+  if (e.button !== 0 || drag || !app.state.rack) return;
+  drag = {
+    ...item,
+    source: e.currentTarget,
+    pointerId: e.pointerId,
+    touch: e.pointerType === 'touch',
+    startX: e.clientX,
+    startY: e.clientY,
+    x: e.clientX,
+    y: e.clientY,
+    active: false,
+    cancelled: false,
+    target: null,
+    scrollSpeed: 0,
+  };
+  if (drag.touch) drag.pressTimer = setTimeout(activateDrag, LONG_PRESS_MS);
+  document.addEventListener('pointermove', onDragMove);
+  document.addEventListener('pointerup', onDragEnd);
+  document.addEventListener('pointercancel', onDragCancel);
+}
+
+function onDragMove(e) {
+  if (e.pointerId !== drag.pointerId || drag.cancelled) return;
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  if (!drag.active) {
+    const moved = Math.hypot(drag.x - drag.startX, drag.y - drag.startY);
+    if (drag.touch) {
+      if (moved > TOUCH_SLOP_PX) endDrag(); // a swipe, not a long press: let the page scroll
+      return;
+    }
+    if (moved < DRAG_THRESHOLD_PX) return;
+    activateDrag();
+  }
+  e.preventDefault();
+  updateDragTarget();
+  updateAutoScroll();
+}
+
+function activateDrag() {
+  const c = findComponent(drag.componentId) ?? UNKNOWN_COMPONENT;
+  const p = drag.placementId ? app.state.rack.placements.find((x) => x.id === drag.placementId) : null;
+  drag.active = true;
+  drag.heightU = c.heightU;
+  drag.originU = p?.startU ?? null;
+  // Keep the grabbed spot under the pointer: how many Us above the unit's bottom it was picked up.
+  drag.grabOffset = p ? Math.min(Math.max(pointerU(drag.startY) - p.startU, 0), c.heightU - 1) : 0;
+  try {
+    drag.source.setPointerCapture(drag.pointerId);
+  } catch {
+    // The pointer is already gone; pointerup/cancel will clean up.
+  }
+  drag.source.classList.add('drag-source');
+  document.body.classList.add('dragging');
+  drag.ghost = el('div', { class: 'drag-ghost', 'aria-hidden': 'true' },
+    el('span', { class: 'swatch', style: { background: c.color } }),
+    el('span', { class: 'drag-ghost-text' },
+      el('span', { class: 'drag-ghost-name' }, p ? placementName(p) : c.name),
+      el('span', { class: 'drag-ghost-status' }),
+    ),
+  );
+  drag.preview = el('div', { class: 'drop-preview', 'aria-hidden': 'true' });
+  document.body.append(drag.ghost);
+  updateDragTarget();
+}
+
+// pointerU converts a viewport y coordinate to a rack U (it may fall outside 1..heightU).
+function pointerU(y) {
+  const { heightU } = app.state.rack;
+  const bay = $('#rack-view .bay').getBoundingClientRect();
+  return heightU - Math.floor((y - bay.top) / (bay.height / heightU));
+}
+
+function updateDragTarget() {
+  const { rack } = app.state;
+  const rackEl = $('#rack-view .rack');
+  const box = rackEl.getBoundingClientRect();
+  const margin = 24;
+  const over = drag.x > box.left - margin && drag.x < box.right + margin
+    && drag.y > box.top - margin && drag.y < box.bottom + margin;
+  drag.target = null;
+  if (over) {
+    const h = drag.heightU;
+    // Clamp so dragging past either end of the rack snaps to the end.
+    const startU = Math.min(Math.max(pointerU(drag.y) - drag.grabOffset, 1), Math.max(rack.heightU - h + 1, 1));
+    const problem = h > rack.heightU
+      ? `It's ${h}U, taller than the ${rack.heightU}U rack.`
+      : fitProblem(rack, h, startU, drag.placementId);
+    drag.target = { startU, problem };
+  }
+  renderDragFeedback(rack, rackEl);
+}
+
+function renderDragFeedback(rack, rackEl) {
+  const { target, ghost, preview } = drag;
+  ghost.style.transform = `translate(${drag.x + 14}px, ${drag.y + 14}px)`;
+  ghost.classList.toggle('invalid', Boolean(target?.problem));
+  const status = ghost.querySelector('.drag-ghost-status');
+  if (!target) {
+    status.textContent = drag.placementId ? 'Release to cancel' : 'Drop on the rack to place it';
+    preview.remove();
+    return;
+  }
+  const top = Math.min(target.startU + drag.heightU - 1, rack.heightU);
+  const where = uRange(target.startU, top);
+  if (target.problem) status.textContent = target.problem;
+  else status.textContent = target.startU === drag.originU ? 'Current position' : `Drop at ${where}`;
+  preview.textContent = where;
+  preview.classList.toggle('invalid', Boolean(target.problem));
+  preview.style.gridRow = `${rack.heightU - top + 1} / span ${top - target.startU + 1}`;
+  if (!preview.isConnected) rackEl.append(preview);
+}
+
+function onDragEnd(e) {
+  if (e.pointerId !== drag.pointerId) return;
+  const { active, cancelled, target, placementId, componentId } = drag;
+  endDrag();
+  if (!active) return; // a plain click or tap
+  suppressNextClick();
+  if (cancelled || !target) return;
+  if (target.problem) toast(`Can't drop there. ${target.problem}`, 'error');
+  else if (placementId) movePlacement(placementId, target.startU);
+  else addPlacement(findComponent(componentId), target.startU, '');
+}
+
+function onDragCancel(e) {
+  if (e.pointerId === drag.pointerId) endDrag();
+}
+
+// cancelDrag (Escape) drops the drag but keeps listening until the pointer is
+// released, so the release doesn't count as a click.
+function cancelDrag() {
+  if (!drag?.active || drag.cancelled) return false;
+  drag.cancelled = true;
+  clearDragFeedback();
+  toast('Drag cancelled.');
+  return true;
+}
+
+function clearDragFeedback() {
+  cancelAnimationFrame(autoScrollFrame);
+  autoScrollFrame = 0;
+  drag.ghost?.remove();
+  drag.preview?.remove();
+  drag.source.classList.remove('drag-source');
+  document.body.classList.remove('dragging');
+}
+
+function endDrag() {
+  clearTimeout(drag.pressTimer);
+  clearDragFeedback();
+  document.removeEventListener('pointermove', onDragMove);
+  document.removeEventListener('pointerup', onDragEnd);
+  document.removeEventListener('pointercancel', onDragCancel);
+  drag = null;
+}
+
+// After a drag the browser still fires a click on the dragged unit; swallow it
+// so the placement dialog doesn't open.
+function suppressNextClick() {
+  const swallow = (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  window.addEventListener('click', swallow, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+}
+
+// The canvas scrolls on wide screens; on narrow ones the page itself does.
+function dragScroller() {
+  const canvas = $('#canvas');
+  return canvas.scrollHeight > canvas.clientHeight + 1 ? canvas : document.scrollingElement;
+}
+
+// Scroll while the pointer is near the top or bottom edge, faster the closer it gets.
+function updateAutoScroll() {
+  const scroller = dragScroller();
+  const box = scroller === document.scrollingElement ? { top: 0, bottom: innerHeight } : scroller.getBoundingClientRect();
+  const top = Math.max(box.top, 0) + AUTOSCROLL_EDGE_PX;
+  const bottom = Math.min(box.bottom, innerHeight) - AUTOSCROLL_EDGE_PX;
+  const overshoot = drag.y < top ? drag.y - top : drag.y > bottom ? drag.y - bottom : 0;
+  drag.scroller = scroller;
+  drag.scrollSpeed = Math.max(-24, Math.min(24, Math.round(overshoot / 3)));
+  if (drag.scrollSpeed && !autoScrollFrame) autoScrollFrame = requestAnimationFrame(autoScrollStep);
+}
+
+function autoScrollStep() {
+  autoScrollFrame = 0;
+  if (!drag?.active || drag.cancelled || !drag.scrollSpeed) return;
+  drag.scroller.scrollBy(0, drag.scrollSpeed);
+  updateDragTarget();
+  autoScrollFrame = requestAnimationFrame(autoScrollStep);
 }
 
 // ---- Import / export ----
@@ -1014,10 +1243,21 @@ function wireEvents() {
     if (!e.target.closest('.menu-wrap')) closeExportMenu();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('#export-menu').hidden) {
+    if (e.key !== 'Escape') return;
+    if (cancelDrag()) {
+      e.preventDefault();
+    } else if (!$('#export-menu').hidden) {
       closeExportMenu();
       $('#btn-export').focus();
     }
+  });
+  // Once a touch drag is under way, keep the page from scrolling under the finger,
+  // and keep a long press from opening the context menu.
+  document.addEventListener('touchmove', (e) => {
+    if (drag?.active) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('contextmenu', (e) => {
+    if (drag) e.preventDefault();
   });
 }
 
