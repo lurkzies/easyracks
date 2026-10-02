@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rack Planner</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" hidden>
+    <symbol id="i-rack" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M8 6h.01M8 12h.01M8 18h.01"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+    <symbol id="i-component" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7 12h.01M10 12h.01M14 12h3"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar">
+      <header class="brand">
+        <svg class="icon brand-mark" aria-hidden="true"><use href="#i-rack"/></svg>
+        Rack Planner
+      </header>
+
+      <nav class="actions" aria-label="Rack Planner actions">
+        <h2 class="section-label">File</h2>
+        <button id="btn-import" class="btn" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import Config
+        </button>
+        <input id="import-file" type="file" accept=".json,application/json" hidden>
+        <div class="menu-wrap">
+          <button id="btn-export" class="btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">
+            <svg class="icon" aria-hidden="true"><use href="#i-export"/></svg>Export Config
+            <svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
+          <div id="export-menu" class="menu" role="menu" aria-label="Export" hidden></div>
+        </div>
+
+        <h2 class="section-label">Build</h2>
+        <button id="btn-create-rack" class="btn" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-rack"/></svg>Create Rack
+        </button>
+        <button id="btn-create-component" class="btn" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-component"/></svg>Create Component
+        </button>
+      </nav>
+
+      <section class="library" aria-labelledby="library-title">
+        <h2 id="library-title" class="section-label">Component library</h2>
+        <div id="library"></div>
+      </section>
+
+      <footer class="sidebar-footer">
+        <button id="btn-clear" class="btn btn-danger-ghost" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Clear Session
+        </button>
+      </footer>
+    </aside>
+
+    <main id="canvas" class="canvas" aria-label="Rack canvas">
+      <div id="canvas-empty" class="canvas-empty">
+        <svg class="icon empty-mark" aria-hidden="true"><use href="#i-rack"/></svg>
+        <h1>No rack yet</h1>
+        <p>Use <strong>Create Rack</strong> to start planning, or <strong>Import Config</strong> to open a saved file.</p>
+      </div>
+      <div id="rack-view"></div>
+    </main>
+  </div>
+
+  <dialog id="rack-dialog" class="dialog" aria-labelledby="rack-dialog-title">
+    <form id="rack-form" novalidate>
+      <h2 id="rack-dialog-title">Create rack</h2>
+      <label class="field">
+        <span class="field-label">Name</span>
+        <input id="rack-name" class="input" maxlength="100" autocomplete="off" required>
+      </label>
+      <label class="field">
+        <span class="field-label">Height (U)</span>
+        <input id="rack-height" class="input" type="number" min="1" max="60" step="1" required>
+      </label>
+      <div class="chips" role="group" aria-label="Common rack heights">
+        <button type="button" class="chip" data-height="12">12U</button>
+        <button type="button" class="chip" data-height="24">24U</button>
+        <button type="button" class="chip" data-height="42">42U</button>
+        <button type="button" class="chip" data-height="48">48U</button>
+      </div>
+      <p id="rack-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="rack-delete" type="button" class="btn btn-danger-ghost push-left">Delete rack</button>
+        <button type="button" class="btn btn-outline" data-close>Cancel</button>
+        <button id="rack-submit" type="submit" class="btn btn-primary">Create rack</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="component-dialog" class="dialog dialog-wide" aria-labelledby="component-dialog-title">
+    <form id="component-form" novalidate>
+      <h2 id="component-dialog-title">Create component</h2>
+      <p id="comp-note" class="dialog-sub" hidden></p>
+      <label class="field">
+        <span class="field-label">Name</span>
+        <input id="comp-name" class="input" maxlength="100" autocomplete="off" placeholder="e.g. Dell PowerEdge R750" required>
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">Category</span>
+          <select id="comp-category" class="input"></select>
+        </label>
+        <label class="field field-color">
+          <span class="field-label">Color</span>
+          <input id="comp-color" class="input input-color" type="color">
+        </label>
+      </div>
+      <div class="field-row field-row-4">
+        <label class="field">
+          <span class="field-label">Height (U)</span>
+          <input id="comp-height" class="input" type="number" min="1" max="60" step="1" required>
+        </label>
+        <label class="field">
+          <span class="field-label">NICs</span>
+          <input id="comp-nics" class="input" type="number" min="0" step="1">
+        </label>
+        <label class="field">
+          <span class="field-label">PSUs</span>
+          <input id="comp-psus" class="input" type="number" min="0" step="1">
+        </label>
+        <label class="field">
+          <span class="field-label">Power (W)</span>
+          <input id="comp-power" class="input" type="number" min="0" step="1">
+        </label>
+      </div>
+      <div class="field">
+        <span class="field-label">Preview</span>
+        <div id="comp-preview" class="preview"></div>
+        <p id="comp-preview-note" class="field-hint" hidden></p>
+      </div>
+      <p id="comp-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-outline" data-close>Cancel</button>
+        <button id="comp-submit" type="submit" class="btn btn-primary">Create component</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="picker-dialog" class="dialog dialog-wide" aria-labelledby="picker-title" aria-describedby="picker-sub">
+    <form id="picker-form" novalidate>
+      <h2 id="picker-title">Add component</h2>
+      <p id="picker-sub" class="dialog-sub"></p>
+      <label class="field">
+        <span class="field-label">Label (optional)</span>
+        <input id="picker-label" class="input" maxlength="64" autocomplete="off" placeholder="e.g. web-01">
+      </label>
+      <div id="picker-list" class="picker-list"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-outline" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="placement-dialog" class="dialog" aria-labelledby="placement-title" aria-describedby="placement-sub">
+    <form id="placement-form" novalidate>
+      <h2 id="placement-title"></h2>
+      <p id="placement-sub" class="dialog-sub"></p>
+      <label class="field">
+        <span class="field-label">Label</span>
+        <input id="placement-label" class="input" maxlength="64" autocomplete="off" placeholder="e.g. web-01">
+      </label>
+      <label class="field">
+        <span class="field-label">Position (bottom U)</span>
+        <input id="placement-start" class="input" type="number" min="1" step="1" required>
+      </label>
+      <p id="placement-hint" class="field-hint"></p>
+      <p id="placement-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="placement-remove" type="button" class="btn btn-danger-ghost push-left">Remove from rack</button>
+        <button type="button" class="btn btn-outline" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="errors-dialog" class="dialog dialog-wide" aria-labelledby="errors-title" aria-describedby="errors-message">
+    <form method="dialog">
+      <h2 id="errors-title"></h2>
+      <p id="errors-message"></p>
+      <ul id="errors-list" class="error-list"></ul>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" value="ok" autofocus>OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-outline" value="cancel" autofocus>Cancel</button>
+        <button id="confirm-ok" class="btn btn-primary" value="confirm"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>

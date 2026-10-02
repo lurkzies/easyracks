@@ -1,0 +1,46 @@
+# Build output
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+/rackplanner
+/bin/
+
+# Test and coverage output
+*.test
+*.out
+*.prof
+coverage.*
+*.coverprofile
+
+# Go workspace files
+go.work
+go.work.sum
+
+# Local environment
+.env
+.env.*
+
+# Editors and OS files
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# AI assistant files
+PLAN.md
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+.cursor/
+.cursorrules
+.windsurfrules
+.aider*
+.continue/
+.github/copilot-instructions.md

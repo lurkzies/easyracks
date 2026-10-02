@@ -1,0 +1,46 @@
+{
+  "type": "components",
+  "version": 1,
+  "components": [
+    {
+      "id": "preset:cisco-isr4331",
+      "name": "Cisco ISR 4331 Router",
+      "category": "router",
+      "color": "#7c3aed",
+      "heightU": 1,
+      "nics": 3,
+      "psus": 1,
+      "powerW": 42
+    },
+    {
+      "id": "preset:cisco-c3850-24t",
+      "name": "Cisco Catalyst 3850-24T",
+      "category": "switch",
+      "color": "#047857",
+      "heightU": 1,
+      "nics": 24,
+      "psus": 2,
+      "powerW": 83
+    },
+    {
+      "id": "preset:cisco-c3850-48t",
+      "name": "Cisco Catalyst 3850-48T",
+      "category": "switch",
+      "color": "#047857",
+      "heightU": 1,
+      "nics": 48,
+      "psus": 2,
+      "powerW": 117
+    },
+    {
+      "id": "preset:hp-dl380-g6",
+      "name": "HP ProLiant DL380 G6",
+      "category": "server",
+      "color": "#2563eb",
+      "heightU": 2,
+      "nics": 4,
+      "psus": 2,
+      "powerW": 187
+    }
+  ]
+}
