@@ -574,8 +574,12 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   box-shadow: var(--rack-shadow), inset 0 1px 0 rgb(255 255 255 / 0.12);
   color: var(--pdu-ink-c);
 }
-/* A custom color gets a frame in the rack's own color, so it stands apart from the canvas. */
-.pdu-custom { border: 2px solid var(--rack-frame); padding: 7px 3px 5px; }
+/* A custom color gets a frame like the rack's own: a thin edge around a band of frame color. */
+.pdu-custom {
+  padding: 10px 6px 8px;
+  border-color: var(--rack-edge);
+  box-shadow: var(--rack-shadow), inset 0 0 0 3px var(--rack-frame);
+}
 .pdu:hover { border-color: var(--slot-active); }
 .pdu-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pdu-name {
