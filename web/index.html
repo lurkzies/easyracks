@@ -100,7 +100,7 @@
     </form>
   </dialog>
 
-  <dialog id="component-dialog" class="dialog dialog-wide" aria-labelledby="component-dialog-title">
+  <dialog id="component-dialog" class="dialog dialog-xwide" aria-labelledby="component-dialog-title">
     <form id="component-form" novalidate>
       <h2 id="component-dialog-title">Create component</h2>
       <p id="comp-note" class="dialog-sub" hidden></p>
@@ -118,14 +118,10 @@
           <input id="comp-color" class="input input-color" type="color">
         </label>
       </div>
-      <div class="field-row field-row-5">
+      <div class="field-row field-row-4">
         <label class="field">
           <span class="field-label">Height (U)</span>
           <input id="comp-height" class="input" type="number" min="1" max="60" step="1" required>
-        </label>
-        <label class="field">
-          <span class="field-label">NICs</span>
-          <input id="comp-nics" class="input" type="number" min="0" step="1">
         </label>
         <label class="field">
           <span class="field-label" title="PSUs that plug into a C13 outlet">C13 PSUs</span>
@@ -139,6 +135,16 @@
           <span class="field-label">Power (W)</span>
           <input id="comp-power" class="input" type="number" min="0" step="1">
         </label>
+      </div>
+      <div class="field">
+        <div class="field-head">
+          <span id="comp-ports-label" class="field-label">Network ports</span>
+          <button id="comp-ports-add" type="button" class="btn btn-outline btn-sm">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add ports
+          </button>
+        </div>
+        <div id="comp-ports" class="port-rows" role="group" aria-labelledby="comp-ports-label"></div>
+        <p id="comp-ports-note" class="field-hint"></p>
       </div>
       <div class="field">
         <span class="field-label">Preview</span>
@@ -246,6 +252,7 @@
     <form method="dialog">
       <h2 id="link-title">Network link</h2>
       <ul id="link-ends" class="link-ends"></ul>
+      <ul id="link-notes" class="link-notes"></ul>
       <div class="dialog-actions">
         <button id="link-remove" type="button" class="btn btn-danger-ghost push-left">Remove link</button>
         <button class="btn btn-primary" value="ok" autofocus>Done</button>

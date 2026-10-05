@@ -64,7 +64,16 @@ type metaResponse struct {
 	Version    int            `json:"version"`
 	Limits     map[string]int `json:"limits"`
 	Categories []Category     `json:"categories"`
+	Ports      portChoices    `json:"ports"`
 	Presets    []Component    `json:"presets"`
+}
+
+// portChoices lists the values a port group's fields can take.
+type portChoices struct {
+	Roles  []PortOption `json:"roles"`
+	OOB    []PortOption `json:"oob"`
+	Speeds []PortOption `json:"speeds"`
+	Media  []PortOption `json:"media"`
 }
 
 func handleMeta(presets *Presets) http.HandlerFunc {
@@ -79,10 +88,12 @@ func handleMeta(presets *Presets) http.HandlerFunc {
 				"maxPowerW":      MaxPowerW,
 				"maxNameLen":     MaxNameLen,
 				"maxLabelLen":    MaxLabelLen,
+				"maxPortGroups":  MaxPortGroups,
 				"maxPdusPerSide": MaxPDUsPerSide,
 				"maxOutlets":     MaxOutlets,
 			},
 			Categories: categories,
+			Ports:      portChoices{portRoles, oobTypes, portSpeeds, portMedia},
 			Presets:    presets.List,
 		})
 	}

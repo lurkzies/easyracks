@@ -8,9 +8,35 @@
       "category": "router",
       "color": "#7c3aed",
       "heightU": 1,
-      "nics": 3,
+      "nics": 5,
       "psus": 1,
-      "powerW": 42
+      "powerW": 42,
+      "ports": [
+        {
+          "count": 2,
+          "role": "downlink",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 1,
+          "role": "uplink",
+          "speed": "1G",
+          "medium": "fiber"
+        },
+        {
+          "count": 1,
+          "role": "oob",
+          "oob": "mgmt",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 1,
+          "role": "oob",
+          "oob": "serial"
+        }
+      ]
     },
     {
       "id": "preset:cisco-c3850-24t",
@@ -18,9 +44,29 @@
       "category": "switch",
       "color": "#047857",
       "heightU": 1,
-      "nics": 24,
+      "nics": 26,
       "psus": 2,
-      "powerW": 83
+      "powerW": 83,
+      "ports": [
+        {
+          "count": 24,
+          "role": "downlink",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 1,
+          "role": "oob",
+          "oob": "mgmt",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 1,
+          "role": "oob",
+          "oob": "serial"
+        }
+      ]
     },
     {
       "id": "preset:cisco-c3850-48t",
@@ -28,9 +74,29 @@
       "category": "switch",
       "color": "#047857",
       "heightU": 1,
-      "nics": 48,
+      "nics": 50,
       "psus": 2,
-      "powerW": 117
+      "powerW": 117,
+      "ports": [
+        {
+          "count": 48,
+          "role": "downlink",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 1,
+          "role": "oob",
+          "oob": "mgmt",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 1,
+          "role": "oob",
+          "oob": "serial"
+        }
+      ]
     },
     {
       "id": "preset:hp-dl380-g6",
@@ -38,9 +104,24 @@
       "category": "server",
       "color": "#2563eb",
       "heightU": 2,
-      "nics": 4,
+      "nics": 5,
       "psus": 2,
-      "powerW": 187
+      "powerW": 187,
+      "ports": [
+        {
+          "count": 4,
+          "role": "downlink",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 1,
+          "role": "oob",
+          "oob": "ilo",
+          "speed": "100M",
+          "medium": "copper"
+        }
+      ]
     }
   ]
 }

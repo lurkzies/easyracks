@@ -1,5 +1,7 @@
 package main
 
+import "strings"
+
 // FormatVersion is the version written to every JSON file. Older files are
 // still accepted: a version 1 session held a single "rack" and is upgraded, and
 // version 2 files simply have no PDUs or links.
@@ -15,6 +17,8 @@ const (
 	MaxNameLen  = 100
 	MaxLabelLen = 64
 	MaxIDLen    = 64
+
+	MaxPortGroups = 16
 
 	MaxPDUsPerSide = 3
 	MaxOutlets     = 64 // per outlet type, per PDU
@@ -36,10 +40,65 @@ type Component struct {
 	Category string `json:"category"`
 	Color    string `json:"color"`
 	HeightU  int    `json:"heightU"`
-	NICs     int    `json:"nics"`
+	NICs     int    `json:"nics"`    // all network ports: the total of Ports
 	PSUs     int    `json:"psus"`    // PSUs that plug into a C13 outlet
 	PSUsC19  int    `json:"psusC19"` // PSUs that need a C19 outlet
 	PowerW   int    `json:"powerW"`
+	// Ports describes the network ports in groups. They're numbered from 1
+	// through the groups in order, which is how links refer to them.
+	Ports []PortGroup `json:"ports,omitempty"`
+}
+
+// PortGroup is a run of alike network ports on a component.
+type PortGroup struct {
+	Count  int    `json:"count"`
+	Role   string `json:"role"`             // see portRoles
+	OOB    string `json:"oob,omitempty"`    // out-of-band ports only; see oobTypes
+	Speed  string `json:"speed,omitempty"`  // empty if not given; see portSpeeds
+	Medium string `json:"medium,omitempty"` // empty if not given; see portMedia
+}
+
+// Port roles and out-of-band management types.
+const (
+	RoleDownlink = "downlink"
+	RoleUplink   = "uplink"
+	RoleOOB      = "oob"
+	OOBSerial    = "serial"
+)
+
+// PortOption is one choice for a port group field, with the label the app shows.
+type PortOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+var (
+	portRoles = []PortOption{{RoleDownlink, "Downlink"}, {RoleUplink, "Uplink"}, {RoleOOB, "Out-of-band management"}}
+	oobTypes  = []PortOption{
+		{"idrac", "iDRAC"}, {"ilo", "iLO"}, {"bmc", "BMC (IPMI)"}, {"mgmt", "Management port"}, {OOBSerial, "Serial console"},
+	}
+	portSpeeds = []PortOption{
+		{"10M", "10 Mb/s"}, {"100M", "100 Mb/s"}, {"1G", "1 GbE"}, {"2.5G", "2.5 GbE"}, {"5G", "5 GbE"}, {"10G", "10 GbE"},
+		{"25G", "25 GbE"}, {"40G", "40 GbE"}, {"50G", "50 GbE"}, {"100G", "100 GbE"}, {"200G", "200 GbE"}, {"400G", "400 GbE"},
+	}
+	portMedia = []PortOption{{"copper", "Copper"}, {"fiber", "Fiber"}}
+)
+
+func hasOption(opts []PortOption, id string) bool {
+	for _, o := range opts {
+		if o.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func optionIDs(opts []PortOption) string {
+	ids := make([]string, len(opts))
+	for i, o := range opts {
+		ids[i] = o.ID
+	}
+	return strings.Join(ids, ", ")
 }
 
 // Placement is one instance of a component mounted in the rack.

@@ -193,6 +193,41 @@ func Validate(f File, presets *Presets) (File, []string) {
 	return out, v.errs
 }
 
+// ports checks a component's port groups. NICs is their total, set by normalizeComponent.
+func (v *validator) ports(path string, c Component) {
+	if len(c.Ports) == 0 {
+		v.intRange(path, "nics", c.NICs, 0, MaxNICs)
+		return
+	}
+	if len(c.Ports) > MaxPortGroups {
+		v.addf(path, "%d port groups is more than the limit of %d", len(c.Ports), MaxPortGroups)
+	}
+	if c.NICs > MaxNICs {
+		v.addf(path, "ports add up to %d, more than the limit of %d", c.NICs, MaxNICs)
+	}
+	for i, g := range c.Ports {
+		gpath := fmt.Sprintf("%s.ports[%d]", path, i)
+		v.intRange(gpath, "count", g.Count, 1, MaxNICs)
+		switch {
+		case !hasOption(portRoles, g.Role):
+			v.addf(gpath, "unknown role %q (expected %s)", g.Role, optionIDs(portRoles))
+		case g.Role == RoleOOB && !hasOption(oobTypes, g.OOB):
+			v.addf(gpath, "unknown out-of-band type %q (expected %s)", g.OOB, optionIDs(oobTypes))
+		case g.Role != RoleOOB && g.OOB != "":
+			v.addf(gpath, "oob is only for out-of-band ports")
+		}
+		if g.Speed != "" && !hasOption(portSpeeds, g.Speed) {
+			v.addf(gpath, "unknown speed %q (expected %s)", g.Speed, optionIDs(portSpeeds))
+		}
+		if g.Medium != "" && !hasOption(portMedia, g.Medium) {
+			v.addf(gpath, "unknown medium %q (expected %s)", g.Medium, optionIDs(portMedia))
+		}
+		if g.OOB == OOBSerial && (g.Speed != "" || g.Medium != "") {
+			v.addf(gpath, "a serial console port has no speed or medium")
+		}
+	}
+}
+
 func (v *validator) component(path string, c Component) {
 	v.id(path, c.ID)
 	v.text(path, "name", c.Name, true, MaxNameLen)
@@ -203,7 +238,7 @@ func (v *validator) component(path string, c Component) {
 		v.addf(path, "color %q must be a hex color like #1a2b3c", c.Color)
 	}
 	v.intRange(path, "heightU", c.HeightU, 1, MaxRackU)
-	v.intRange(path, "nics", c.NICs, 0, MaxNICs)
+	v.ports(path, c)
 	v.intRange(path, "psus", c.PSUs, 0, MaxPSUs)
 	v.intRange(path, "psusC19", c.PSUsC19, 0, MaxPSUs)
 	if c.PSUs >= 0 && c.PSUsC19 >= 0 && c.PSUs+c.PSUsC19 > MaxPSUs {
@@ -467,7 +502,7 @@ func (v *validator) linkEnd(path string, e LinkEnd) bool {
 	case !ok:
 		v.addf(path, "placementId %q does not match any placement", e.PlacementID)
 	case def.NICs == 0:
-		v.addf(path, "%s has no NICs to link", def.Name)
+		v.addf(path, "%s has no network ports to link", def.Name)
 	case e.Port < 1 || e.Port > def.NICs:
 		v.addf(path, "port must be between 1 and %d for %s (got %d)", def.NICs, def.Name, e.Port)
 	default:
@@ -491,6 +526,22 @@ func normalizeComponent(c Component) Component {
 			cat, _ = findCategory("other")
 		}
 		c.Color = cat.Color
+	}
+	// Components from before port groups only had a count: they're all downlinks.
+	if len(c.Ports) == 0 && c.NICs > 0 {
+		c.Ports = []PortGroup{{Count: c.NICs, Role: RoleDownlink}}
+	} else if len(c.Ports) > 0 {
+		ports := make([]PortGroup, len(c.Ports))
+		c.NICs = 0
+		for i, g := range c.Ports {
+			g.Role = strings.ToLower(strings.TrimSpace(g.Role))
+			g.OOB = strings.ToLower(strings.TrimSpace(g.OOB))
+			g.Speed = strings.ToUpper(strings.TrimSpace(g.Speed))
+			g.Medium = strings.ToLower(strings.TrimSpace(g.Medium))
+			ports[i] = g
+			c.NICs += max(g.Count, 0)
+		}
+		c.Ports = ports
 	}
 	return c
 }

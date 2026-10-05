@@ -234,12 +234,34 @@ function indexLinks() {
   cordByOutlet = new Map(app.state.powerLinks.map((w) => [outletKey(w.outlet), w]));
 }
 
-// endName describes a NIC, e.g. "web-01 (Dell R750) NIC 2", naming the rack when there's more than one.
+// endName describes a port, e.g. "web-01 (Dell R750) port 2" or "web-01 (Dell R750) iDRAC",
+// naming the rack when there's more than one.
 function endName(e) {
   const found = locatePlacement(e.placementId);
-  if (!found) return `NIC ${e.port}`;
+  if (!found) return `port ${e.port}`;
   const inRack = app.state.racks.length > 1 ? ` in ${found.rack.name}` : '';
-  return `${placementName(found.p)} NIC ${e.port}${inRack}`;
+  return `${placementName(found.p)} ${portName(componentOf(found.p), e.port)}${inRack}`;
+}
+
+// endSpec returns the port group a link end's port belongs to, if known.
+function endSpec(e) {
+  const found = locatePlacement(e.placementId);
+  return found && portSpecs(componentOf(found.p))[e.port];
+}
+
+// linkNotes points out ends that don't match: serial to Ethernet, copper to
+// fiber, or different speeds. Ends without a given medium or speed match anything.
+function linkNotes(a, b) {
+  const x = endSpec(a);
+  const y = endSpec(b);
+  if (!x || !y) return [];
+  if ((x.oob === 'serial') !== (y.oob === 'serial')) return ['A serial console port is linked to an Ethernet port.'];
+  const notes = [];
+  if (x.medium && y.medium && x.medium !== y.medium) notes.push('Copper to fiber: this needs a media converter or a copper transceiver.');
+  if (x.speed && y.speed && x.speed !== y.speed) {
+    notes.push(`The ports' speeds differ (${optionLabel('speeds', x.speed)} and ${optionLabel('speeds', y.speed)}).`);
+  }
+  return notes;
 }
 
 // endExists says whether a NIC is still there. A placement whose component
@@ -520,6 +542,46 @@ function showFormError(selector, message) {
   node.hidden = !message;
 }
 
+// ---- Network ports ----
+// A component's ports come in groups: { count, role: 'downlink' | 'uplink' | 'oob',
+// oob?: 'idrac' | 'ilo' | 'bmc' | 'mgmt' | 'serial', speed?, medium?: 'copper' | 'fiber' }.
+// Ports are numbered from 1 through the groups in order; nics is their total.
+
+// portGroups returns a component's port groups. Components saved before port
+// groups only have a count, of downlinks.
+function portGroups(c) {
+  if (c.ports?.length) return c.ports;
+  return c.nics > 0 ? [{ count: c.nics, role: 'downlink' }] : [];
+}
+
+// portSpecs lists the port group of each port, indexed by port number, with
+// n, the port's number within its group.
+function portSpecs(c) {
+  const specs = [null];
+  for (const g of portGroups(c)) {
+    for (let n = 1; n <= g.count; n++) specs.push({ ...g, n });
+  }
+  return specs;
+}
+
+// optionLabel finds the label of a port field's value, e.g. '1G' -> '1 GbE'.
+const optionLabel = (field, id) => app.meta.ports?.[field]?.find((o) => o.id === id)?.label ?? id;
+
+// portName names a port: "port 3" for data ports, "iLO" or "Serial console 2" for out-of-band ones.
+function portName(c, port) {
+  const g = portSpecs(c)[port];
+  if (g?.role !== 'oob') return `port ${port}`;
+  return `${optionLabel('oob', g.oob)}${g.count > 1 ? ` ${g.n}` : ''}`;
+}
+
+// portKind describes a port group beyond what portName says, e.g. "1 GbE
+// copper downlink", or for an out-of-band port just "100 Mb/s copper".
+function portKind(g) {
+  const phys = [g.speed && optionLabel('speeds', g.speed), g.medium && optionLabel('media', g.medium).toLowerCase()]
+    .filter(Boolean).join(' ');
+  return g.role === 'oob' ? phys : [phys, g.role].filter(Boolean).join(' ');
+}
+
 // A component's PSUs: psus plug into C13 outlets, psusC19 need C19 outlets.
 // Components saved before C19 PSUs existed have no psusC19.
 const c19Psus = (c) => Math.max(0, c.psusC19 ?? 0);
@@ -531,7 +593,7 @@ function psuSpec(c) {
 }
 
 function specLine(c) {
-  return `${c.heightU}U · ${c.nics} NIC · ${psuSpec(c)} · ${c.powerW.toLocaleString()} W`;
+  return `${c.heightU}U · ${plural(c.nics, 'port')} · ${psuSpec(c)} · ${c.powerW.toLocaleString()} W`;
 }
 
 // psuIcons draws up to rows PSUs, C13s then C19s, and "+N" for the rest.
@@ -678,7 +740,11 @@ function canvasBar() {
         pickingStatus(),
         el('button', { type: 'button', class: 'link-cancel', onclick: cancelLinking }, 'Cancel'))
       : el('span', { class: 'rack-legend', 'aria-hidden': 'true' },
-        el('span', {}, el('i', { class: 'nic' }), 'NIC'),
+        el('span', {}, el('i', { class: 'nic' }), rear ? 'Copper' : 'Port'),
+        rear && el('span', {}, el('i', { class: 'nic fiber' }), 'Fiber'),
+        rear && el('span', {}, el('i', { class: 'nic uplink' }), 'Uplink'),
+        rear && el('span', {}, el('i', { class: 'nic oob' }), 'Mgmt'),
+        rear && el('span', {}, el('i', { class: 'nic oob-serial' }), 'Console'),
         rear && el('span', {}, el('i', { class: 'nic linked-sample' }), 'Linked'),
         el('span', {}, el('i', { class: 'psu' }), 'C13 PSU'),
         el('span', {}, el('i', { class: 'psu c19' }), 'C19 PSU'),
@@ -846,25 +912,33 @@ function rearUnit(rack, p, rowOf) {
   );
 }
 
-// nicPorts lays out every NIC, numbered down each column then across, as on
-// most switches: up to 12 per row, and up to two rows per U.
+// nicPorts lays out every network port, a block per port group. Within a
+// block, ports are numbered down each column then across, as on most
+// switches: up to 12 per row, and up to two rows per U.
 function nicPorts(p, c) {
-  const n = Math.max(0, c.nics);
-  if (!n) return null;
-  const rows = Math.min(2 * c.heightU, Math.ceil(n / NICS_PER_ROW));
-  return el('div', { class: 'ports', style: { gridTemplateRows: `repeat(${rows}, var(--port-h))` } },
-    Array.from({ length: n }, (_, i) => portButton(p, i + 1)));
+  const groups = portGroups(c).filter((g) => g.count > 0);
+  if (!groups.length) return null;
+  let port = 0;
+  return el('div', { class: 'port-groups' }, groups.map((g) => {
+    const rows = Math.min(2 * c.heightU, Math.ceil(g.count / NICS_PER_ROW));
+    const first = port + 1;
+    port += g.count;
+    return el('div', { class: 'ports', style: { gridTemplateRows: `repeat(${rows}, var(--port-h))` } },
+      Array.from({ length: g.count }, (_, i) => portButton(p, c, first + i, { ...g, n: i + 1 })));
+  }));
 }
 
-function portButton(p, port) {
+function portButton(p, c, port, g) {
   const end = { placementId: p.id, port };
   const link = linkAt(end);
   const selected = linking && sameEnd(linking, end);
   const state = link ? `linked to ${endName(otherEnd(link, end))}` : selected ? 'selected, pick the other end' : 'free';
-  const label = `${placementName(p)} NIC ${port}, ${state}`;
+  const kind = portKind(g);
+  const label = `${placementName(p)} ${portName(c, port)}${kind ? ` (${kind})` : ''}, ${state}`;
+  const classes = ['port', g.role, g.medium === 'fiber' && 'fiber', g.oob && `oob-${g.oob}`, link && 'linked', selected && 'selected'];
   return el('button', {
     type: 'button',
-    class: `port${link ? ' linked' : ''}${selected ? ' selected' : ''}`,
+    class: classes.filter(Boolean).join(' '),
     'data-end': endKey(end),
     'data-link-id': link?.id,
     style: link ? { '--cable': cableColor(link.id) } : null,
@@ -1290,12 +1364,27 @@ function moveRack(id, delta) {
 
 // ---- Component dialog (create / edit / duplicate) ----
 
-const componentForm = { mode: 'create', id: null, colorTouched: false };
+// ports holds the port group rows being edited. When editing, each row that
+// was already there remembers where its ports started (from) and how many
+// there were (was), so links can follow their ports when groups change.
+const componentForm = { mode: 'create', id: null, colorTouched: false, ports: [] };
+
+const NEW_COMPONENT = {
+  name: '', category: 'server', heightU: 1, nics: 2, psus: 2, psusC19: 0, powerW: 0,
+  ports: [{ count: 2, role: 'downlink', speed: '1G', medium: 'copper' }],
+};
 
 function openComponentDialog(mode = 'create', source = null) {
-  const c = source ?? { name: '', category: 'server', heightU: 1, nics: 2, psus: 2, psusC19: 0, powerW: 0 };
+  const c = source ?? NEW_COMPONENT;
   componentForm.mode = mode;
   componentForm.id = mode === 'edit' ? c.id : null;
+  let start = 0;
+  componentForm.ports = portGroups(c).map((g) => {
+    const row = { ...g, ...(mode === 'edit' && { from: start, was: g.count }) };
+    start += g.count;
+    return row;
+  });
+  renderPortRows();
 
   $('#comp-category').replaceChildren(...app.meta.categories.map((cat) => el('option', { value: cat.id }, cat.label)));
   $('#comp-name').value = mode === 'duplicate' ? `${c.name} (copy)` : c.name;
@@ -1304,7 +1393,6 @@ function openComponentDialog(mode = 'create', source = null) {
   componentForm.colorTouched = $('#comp-color').value !== categoryColor(c.category);
   $('#comp-height').value = c.heightU;
   $('#comp-height').max = limit('maxRackU', 60);
-  $('#comp-nics').value = c.nics;
   $('#comp-psus').value = c.psus;
   $('#comp-psus-c19').value = c19Psus(c);
   $('#comp-power').value = c.powerW;
@@ -1325,13 +1413,97 @@ function openComponentDialog(mode = 'create', source = null) {
   $('#comp-name').select();
 }
 
+// renderPortRows draws a row per port group: count, type (role, or the kind of
+// out-of-band port), speed and medium. A serial console has no speed or medium.
+function renderPortRows() {
+  const { roles = [], oob = [], speeds = [], media = [] } = app.meta.ports ?? {};
+  const option = (o, value) => el('option', { value: o.id, selected: o.id === value }, o.label);
+  const rows = componentForm.ports.map((g, i) => {
+    const n = i + 1;
+    const serial = g.oob === 'serial';
+    const type = g.role === 'oob' ? `oob:${g.oob}` : g.role;
+    return el('div', { class: 'port-row' },
+      el('input', {
+        class: 'input', type: 'number', min: '1', step: '1', value: String(g.count),
+        'aria-label': `Ports in group ${n}`,
+        oninput: (e) => { g.count = Number(e.target.value); },
+      }),
+      el('select', {
+        class: 'input', 'aria-label': `Type of group ${n}`,
+        onchange: (e) => {
+          const [role, kind] = e.target.value.split(':');
+          Object.assign(g, { role, oob: kind ?? '' });
+          if (kind === 'serial') Object.assign(g, { speed: '', medium: '' });
+          renderPortRows();
+        },
+      },
+        el('optgroup', { label: 'Data' }, roles.filter((r) => r.id !== 'oob').map((r) => option(r, type))),
+        el('optgroup', { label: 'Out-of-band management' }, oob.map((o) => option({ ...o, id: `oob:${o.id}` }, type))),
+      ),
+      el('select', {
+        class: 'input', 'aria-label': `Speed of group ${n}`, disabled: serial,
+        onchange: (e) => { g.speed = e.target.value; },
+      }, el('option', { value: '' }, serial ? '—' : 'Speed'), speeds.map((o) => option(o, g.speed))),
+      el('select', {
+        class: 'input', 'aria-label': `Medium of group ${n}`, disabled: serial,
+        onchange: (e) => { g.medium = e.target.value; },
+      }, el('option', { value: '' }, serial ? '—' : 'Medium'), media.map((o) => option(o, g.medium))),
+      iconButton('i-trash', `Remove port group ${n}`, () => {
+        componentForm.ports.splice(i, 1);
+        renderPortRows();
+        showFormError('#comp-error', '');
+        renderComponentPreview();
+      }, { extraClass: 'danger' }),
+    );
+  });
+  $('#comp-ports').replaceChildren(...rows);
+  $('#comp-ports-add').disabled = componentForm.ports.length >= limit('maxPortGroups', 16);
+  updatePortsNote();
+}
+
+function updatePortsNote() {
+  const total = componentForm.ports.reduce((n, g) => n + (Number.isInteger(g.count) && g.count > 0 ? g.count : 0), 0);
+  const placed = componentForm.mode === 'edit' && placementsOf(componentForm.id).length > 0;
+  $('#comp-ports-note').textContent = componentForm.ports.length
+    ? `${plural(total, 'port')} in all, numbered in this order.${placed ? ' Links stay on their ports as you change the groups.' : ''}`
+    : '';
+}
+
+function addPortRow() {
+  const last = componentForm.ports.at(-1);
+  const like = last && last.role !== 'oob' ? last : { speed: '1G', medium: 'copper' };
+  componentForm.ports.push({ count: 1, role: 'downlink', speed: like.speed ?? '', medium: like.medium ?? '' });
+  renderPortRows();
+  renderComponentPreview();
+  $('#comp-ports .port-row:last-child input')?.select();
+}
+
+// portMoves maps each port that survives the edit, by its old number, to its new number.
+function portMoves() {
+  const moves = new Map();
+  let start = 0;
+  for (const g of componentForm.ports) {
+    if (g.from != null) {
+      for (let k = 0; k < Math.min(g.was, g.count); k++) moves.set(g.from + k + 1, start + k + 1);
+    }
+    start += g.count;
+  }
+  return moves;
+}
+
 function readComponentForm() {
+  const ports = componentForm.ports.map((g) => {
+    const group = { count: g.count, role: g.role };
+    for (const key of ['oob', 'speed', 'medium']) if (g[key]) group[key] = g[key];
+    return group;
+  });
   return {
     name: $('#comp-name').value.trim(),
     category: $('#comp-category').value,
     color: $('#comp-color').value.toLowerCase(),
     heightU: Number($('#comp-height').value),
-    nics: Number($('#comp-nics').value),
+    nics: ports.reduce((n, g) => n + (Number.isInteger(g.count) && g.count > 0 ? g.count : 0), 0),
+    ports,
     psus: Number($('#comp-psus').value),
     psusC19: Number($('#comp-psus-c19').value),
     powerW: Number($('#comp-power').value),
@@ -1345,7 +1517,6 @@ function componentFormError(c) {
   if (!/^#[0-9a-f]{6}$/.test(c.color)) return 'Pick a color.';
   const ranges = [
     ['Height', c.heightU, 1, limit('maxRackU', 60)],
-    ['NICs', c.nics, 0, limit('maxNics', 1024)],
     ['C13 PSUs', c.psus, 0, limit('maxPsus', 32)],
     ['C19 PSUs', c.psusC19, 0, limit('maxPsus', 32)],
     ['Power', c.powerW, 0, limit('maxPowerW', 100000)],
@@ -1354,16 +1525,20 @@ function componentFormError(c) {
     if (!Number.isInteger(n) || n < min || n > max) return `${label} must be a whole number from ${min} to ${max}.`;
   }
   if (c.psus + c.psusC19 > limit('maxPsus', 32)) return `A component can have up to ${limit('maxPsus', 32)} PSUs in all.`;
+  const maxPorts = limit('maxNics', 1024);
+  const bad = c.ports.findIndex((g) => !Number.isInteger(g.count) || g.count < 1 || g.count > maxPorts);
+  if (bad >= 0) return `Port group ${bad + 1} needs a whole number of ports from 1 to ${maxPorts}.`;
+  if (c.nics > maxPorts) return `A component can have up to ${maxPorts} network ports in all.`;
   if (componentForm.mode === 'edit') {
     const { id } = componentForm;
     for (const rack of app.state.racks) {
       const conflict = firstConflict(rack, (p) => (p.componentId === id ? c.heightU : heightOf(p)));
       if (conflict) return `That height doesn't fit where it's placed: ${conflict}`;
     }
+    const moves = portMoves();
     const cut = app.state.links.flatMap((l) => [l.a, l.b])
-      .filter((e) => e.port > c.nics && locatePlacement(e.placementId)?.p.componentId === id)
-      .sort((x, y) => y.port - x.port)[0];
-    if (cut) return `${endName(cut)} is linked. Remove its link before cutting NICs to ${c.nics}.`;
+      .find((e) => !moves.has(e.port) && locatePlacement(e.placementId)?.p.componentId === id);
+    if (cut) return `${endName(cut)} is linked, and this change removes it. Remove its link first.`;
     const count = { c13: c.psus, c19: c.psusC19 };
     const unplug = app.state.powerLinks.map((w) => w.psu)
       .filter((r) => r.index > count[r.kind] && locatePlacement(r.placementId)?.p.componentId === id)
@@ -1396,9 +1571,17 @@ function onComponentSubmit(e) {
   if (error) return;
 
   const { mode, id } = componentForm;
+  const moves = mode === 'edit' ? portMoves() : null;
   update((s) => {
-    if (mode === 'edit') Object.assign(s.components.find((c) => c.id === id), data);
-    else s.components.push({ id: newId('c'), ...data });
+    if (mode !== 'edit') {
+      s.components.push({ id: newId('c'), ...data });
+      return;
+    }
+    Object.assign(s.components.find((c) => c.id === id), data);
+    // Links stay on their ports, whose numbers may have changed.
+    const ours = new Set(placementsOf(id).map((p) => p.id));
+    const follow = (e) => (ours.has(e.placementId) ? { ...e, port: moves.get(e.port) } : e);
+    s.links = s.links.map((l) => ({ ...l, a: follow(l.a), b: follow(l.b) }));
   });
   $('#component-dialog').close();
   toast(mode === 'edit' ? `Saved ${data.name}.` : `Added ${data.name} to your library.`);
@@ -1522,7 +1705,7 @@ function openPlacementDialog(id) {
   const plugged = cordsOf(new Set([id])).length;
   $('#placement-sub').textContent = [
     specLine(c),
-    linked && `${linked} of ${c.nics} NICs linked`,
+    linked && `${linked} of ${plural(c.nics, 'port')} linked`,
     plugged && `${plugged} of ${psuKinds(c).length} PSUs plugged in`,
   ].filter(Boolean).join(' · ');
   $('#placement-label').value = p.label ?? '';
@@ -1599,7 +1782,7 @@ function onPortClick(end) {
     update((s) => {
       s.links.push({ id: newId('l'), a, b: end });
     });
-    toast(`Linked ${endName(a)} to ${endName(end)}.`);
+    toast([`Linked ${endName(a)} to ${endName(end)}.`, ...linkNotes(a, end)].join(' '));
   }
   // Rendering replaced the port; keep keyboard focus on it.
   document.querySelector(`#rack-view .port[data-end="${CSS.escape(endKey(end))}"]`)?.focus();
@@ -1674,8 +1857,9 @@ function cancelLinking() {
 // button to remove it.
 let removeShownLink = null;
 
-function showLinkDialog(title, color, ends, remove) {
+function showLinkDialog(title, color, ends, remove, notes = []) {
   $('#link-title').textContent = title;
+  $('#link-notes').replaceChildren(...notes.map((n) => el('li', {}, n)));
   $('#link-ends').replaceChildren(...ends.map(([name, place]) => el('li', {},
     el('span', { class: 'link-end-name' }, name),
     el('span', { class: 'link-end-where' }, place))));
@@ -1689,14 +1873,16 @@ function openLinkDialog(id) {
   const link = app.state.links.find((l) => l.id === id);
   const describe = (e) => {
     const { rack, p } = locatePlacement(e.placementId);
-    return [`${placementName(p)} · NIC ${e.port}`, `${rack.name}, ${uRange(p.startU, topOf(p))}`];
+    const c = componentOf(p);
+    const kind = portKind(portSpecs(c)[e.port] ?? {});
+    return [`${placementName(p)} · ${portName(c, e.port)}`, [`${rack.name}, ${uRange(p.startU, topOf(p))}`, kind].filter(Boolean).join(' · ')];
   };
   showLinkDialog('Network link', cableColor(id), [describe(link.a), describe(link.b)], () => {
     update((s) => {
       s.links = s.links.filter((l) => l.id !== id);
     });
     toast(`Removed the link between ${endName(link.a)} and ${endName(link.b)}.`);
-  });
+  }, linkNotes(link.a, link.b));
 }
 
 function openCordDialog(id) {
@@ -2290,7 +2476,7 @@ async function importComponents(f, fileName) {
     return;
   }
   const { merged, added, updated } = mergeComponents(app.state.components, f.components);
-  // Updated definitions may change heights or NIC counts of components already in racks.
+  // Updated definitions may change heights, ports or PSUs of components already in racks.
   const why = 'Importing these components would break your racks:';
   if (!await checkCandidate(merged, app.state.racks, app.state.links, app.state.powerLinks, fileName, why)) return;
   update((s) => {
@@ -2403,6 +2589,8 @@ function wireEvents() {
   $('#comp-color').addEventListener('input', () => {
     componentForm.colorTouched = true;
   });
+  $('#comp-ports-add').addEventListener('click', addPortRow);
+  $('#comp-ports').addEventListener('input', updatePortsNote);
 
   $('#picker-form').addEventListener('submit', (e) => e.preventDefault());
 

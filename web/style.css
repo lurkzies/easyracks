@@ -452,6 +452,10 @@ h1, h2, h3 { margin: 0; }
 .rack-legend .nic, .rack-legend .psu { background: var(--text-faint); box-shadow: none; }
 .rack-legend .psu.c19 { background: var(--surface-2); box-shadow: inset 0 0 0 1px #d97706; }
 .rack-legend .linked-sample { background: #38bdf8; }
+.rack-legend .nic.fiber { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--text-faint); }
+.rack-legend .nic.uplink { box-shadow: inset 0 2px 0 #38bdf8; }
+.rack-legend .nic.oob { background: #0d9488; }
+.rack-legend .nic.oob-serial { background: #7dd3fc; }
 .rack-legend .outlet { background: var(--surface-2); border-color: var(--text-faint); }
 .rack-legend .outlet.c19 { border-color: #d97706; }
 
@@ -522,6 +526,7 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
 .unit-rear .unit-primary { flex-shrink: 0; max-width: 100%; }
 .unit-label:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; border-radius: 2px; }
 
+.port-groups { display: flex; align-items: center; gap: 5px; }
 .ports {
   --port-w: 9px;
   --port-h: 7px;
@@ -542,6 +547,13 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   cursor: pointer;
 }
 .port:hover { box-shadow: inset 0 0 0 1px #fff; }
+/* Port kinds: copper ports are dark sockets, fiber ports have a silver SFP cage,
+   uplinks a blue top edge, and out-of-band ports a color of their own. */
+.port.fiber { background: #0f172a; box-shadow: inset 0 0 0 1px #cbd5e1; }
+.port.uplink { box-shadow: inset 0 2px 0 #38bdf8, inset 0 0 0 1px rgb(255 255 255 / 0.18); }
+.port.uplink.fiber { box-shadow: inset 0 2px 0 #38bdf8, inset 0 0 0 1px #cbd5e1; }
+.port.oob { background: #0d9488; }
+.port.oob-serial { background: #7dd3fc; }
 .port.linked { background: var(--cable); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35); }
 .port:focus-visible, .port.hot { outline: 2px solid #fff; outline-offset: 1px; }
 .port.selected { background: #fff; outline: 2px solid #60a5fa; outline-offset: 1px; animation: port-pulse 1s ease-in-out infinite alternate; }
@@ -677,6 +689,8 @@ body.dragging .cables { opacity: 0.2; }
 .link-ends li { display: flex; flex-direction: column; }
 .link-end-name { font-weight: 600; }
 .link-end-where { font-size: 12.5px; color: var(--text-muted); }
+.link-notes { margin: 14px 0 0; padding: 8px 10px 8px 26px; border-radius: 6px; background: var(--surface-2); color: var(--warn-text); font-size: 13px; }
+.link-notes:empty { display: none; }
 
 /* ---- Drag and drop ---- */
 
@@ -779,6 +793,14 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .field-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; }
 .field-row-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .field-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* Port groups in the component dialog: count, type, speed, medium, remove. */
+.port-rows { display: flex; flex-direction: column; gap: 6px; }
+.port-row { display: grid; grid-template-columns: 72px minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) 28px; gap: 6px; align-items: center; }
+.port-row .input { padding: 6px 8px; }
+.port-row .input:disabled { opacity: 0.5; }
+.port-rows:empty::before { content: "No network ports."; font-size: 12.5px; color: var(--text-faint); }
 .field-row-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .field-row > .field { min-width: 0; }
 .input-color { width: 64px; height: 38px; padding: 3px; cursor: pointer; }
@@ -872,6 +894,7 @@ select.input { cursor: pointer; }
   box-shadow: var(--shadow-pop);
 }
 .dialog-wide { width: min(520px, calc(100vw - 32px)); }
+.dialog-xwide { width: min(620px, calc(100vw - 32px)); }
 .dialog::backdrop { background: rgb(10 12 16 / 0.45); }
 .dialog form { padding: 20px; }
 .dialog h2 { margin-bottom: 8px; font-size: 16px; font-weight: 600; }
@@ -911,4 +934,15 @@ select.input { cursor: pointer; }
   .library { max-height: 40vh; }
   .canvas { min-height: 60vh; }
   .field-row-4, .field-row-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* On phones a port group takes two lines: count, type and remove, then speed and medium. */
+@media (max-width: 560px) {
+  .port-row { grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr) 28px; }
+  .port-row > :nth-child(1) { grid-area: 1 / 1; }
+  .port-row > :nth-child(2) { grid-area: 1 / 2 / 2 / 4; }
+  .port-row > :nth-child(3) { grid-area: 2 / 2; }
+  .port-row > :nth-child(4) { grid-area: 2 / 3; }
+  .port-row > :nth-child(5) { grid-area: 1 / 4; }
+  .port-rows { gap: 12px; }
 }

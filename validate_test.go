@@ -79,6 +79,9 @@ func TestValidate(t *testing.T) {
 	asRackFile := func(f *File) {
 		f.Type, f.Rack, f.Racks = TypeRack, &f.Racks[0], nil
 	}
+	withPorts := func(gs ...PortGroup) func(*File) {
+		return func(f *File) { f.Components[0].Ports = gs }
+	}
 	// withLinks adds p2 at U3 (c1 has 4 NICs) and the given links.
 	withLinks := func(links ...Link) func(*File) {
 		return func(f *File) {
@@ -127,6 +130,36 @@ func TestValidate(t *testing.T) {
 		{"zero height", func(f *File) { f.Components[0].HeightU = 0 }, "heightU must be between 1 and 60"},
 		{"negative nics", func(f *File) { f.Components[0].NICs = -1 }, "nics must be between"},
 		{"C19 PSUs", func(f *File) { f.Components[0].PSUsC19 = 2 }, ""},
+		{"port groups", withPorts(
+			PortGroup{Count: 24, Role: "downlink", Speed: "1G", Medium: "copper"},
+			PortGroup{Count: 2, Role: "uplink", Speed: "10G", Medium: "fiber"},
+			PortGroup{Count: 1, Role: "oob", OOB: "idrac", Speed: "1G"},
+			PortGroup{Count: 1, Role: "oob", OOB: "serial"},
+		), ""},
+		{"port group without a count", withPorts(PortGroup{Role: "downlink"}), "ports[0]: count must be between 1 and 1024"},
+		{"unknown port role", withPorts(PortGroup{Count: 1, Role: "sideways"}), `unknown role "sideways" (expected downlink, uplink, oob)`},
+		{"out-of-band port without a type", withPorts(PortGroup{Count: 1, Role: "oob"}), `unknown out-of-band type ""`},
+		{"out-of-band type on a downlink", withPorts(PortGroup{Count: 1, Role: "downlink", OOB: "ilo"}), "oob is only for out-of-band ports"},
+		{"unknown speed", withPorts(PortGroup{Count: 1, Role: "downlink", Speed: "3G"}), `unknown speed "3G"`},
+		{"unknown medium", withPorts(PortGroup{Count: 1, Role: "downlink", Medium: "carrier pigeon"}), `unknown medium "carrier pigeon"`},
+		{"serial port with a speed", withPorts(PortGroup{Count: 1, Role: "oob", OOB: "serial", Speed: "1G"}), "a serial console port has no speed or medium"},
+		{"too many ports in all", withPorts(PortGroup{Count: 1000, Role: "downlink"}, PortGroup{Count: 25, Role: "uplink"}),
+			"ports add up to 1025, more than the limit of 1024"},
+		{"too many port groups", func(f *File) {
+			gs := make([]PortGroup, MaxPortGroups+1)
+			for i := range gs {
+				gs[i] = PortGroup{Count: 1, Role: "downlink"}
+			}
+			withPorts(gs...)(f)
+		}, "17 port groups is more than the limit of 16"},
+		{"link to an out-of-band port", func(f *File) {
+			withPorts(PortGroup{Count: 4, Role: "downlink"}, PortGroup{Count: 1, Role: "oob", OOB: "serial"})(f)
+			withLinks(link("l1", "p1", 5, "p2", 5))(f)
+		}, ""},
+		{"link past the last port group", func(f *File) {
+			withPorts(PortGroup{Count: 2, Role: "downlink"})(f)
+			withLinks(link("l1", "p1", 3, "p2", 1))(f)
+		}, "links[0].a: port must be between 1 and 2"},
 		{"negative C19 PSUs", func(f *File) { f.Components[0].PSUsC19 = -1 }, "psusC19 must be between 0 and 32"},
 		{"too many PSUs in all", func(f *File) { f.Components[0].PSUs, f.Components[0].PSUsC19 = 20, 13 }, "together must be at most 32 (got 33)"},
 		{"rack too tall", func(f *File) { f.Racks[0].HeightU = 61 }, "racks[0] (Rack A): heightU must be between 1 and 60"},
@@ -163,7 +196,7 @@ func TestValidate(t *testing.T) {
 			f.Components = append(f.Components, Component{ID: "c2", Name: "Blank", HeightU: 1})
 			f.Racks[0].Placements = append(f.Racks[0].Placements, Placement{ID: "p2", ComponentID: "c2", StartU: 3})
 			f.Links = []Link{link("l1", "p1", 1, "p2", 1)}
-		}, "Blank has no NICs"},
+		}, "Blank has no network ports"},
 		{"link to itself", withLinks(link("l1", "p1", 2, "p1", 2)), "both ends are the same port"},
 		{"port linked twice", withLinks(link("l1", "p1", 1, "p2", 1), link("l2", "p2", 2, "p1", 1)), `links[1]: port 1 of placement "p1" is already linked by links[0]`},
 		{"duplicate link id", withLinks(link("l1", "p1", 1, "p2", 1), link("l1", "p1", 2, "p2", 2)), `links[1]: duplicate id "l1"`},
@@ -254,6 +287,29 @@ func TestUpgradesVersion1Session(t *testing.T) {
 	}
 }
 
+func TestPortsSetNICs(t *testing.T) {
+	c := server()
+	c.NICs = 99 // ignored: the total of the port groups wins
+	c.Ports = []PortGroup{{Count: 3, Role: " Downlink ", Speed: "10g", Medium: "Fiber"}, {Count: 1, Role: "oob", OOB: "iLO"}}
+	norm, errs := Validate(session([]Component{c}), testPresets(t))
+	if len(errs) > 0 {
+		t.Fatalf("unexpected errors: %v", errs)
+	}
+	got := norm.Components[0]
+	want := []PortGroup{{Count: 3, Role: "downlink", Speed: "10G", Medium: "fiber"}, {Count: 1, Role: "oob", OOB: "ilo"}}
+	if got.NICs != 4 || !reflect.DeepEqual(got.Ports, want) {
+		t.Errorf("nics = %d, ports = %+v; want 4, %+v", got.NICs, got.Ports, want)
+	}
+}
+
+func TestPresetPorts(t *testing.T) {
+	for _, c := range testPresets(t).List {
+		if len(c.Ports) == 0 || c.Ports[0].Role == RoleOOB {
+			t.Errorf("%s: data ports should come first, so links made before port groups keep their ports: %+v", c.Name, c.Ports)
+		}
+	}
+}
+
 func TestUnknownCategoryIsOneError(t *testing.T) {
 	c := server()
 	c.Category, c.Color = "toaster", ""
@@ -276,8 +332,9 @@ func TestValidateNormalizes(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
-	want := Component{ID: "c1", Name: "Box", Category: "other", Color: "#4b5563", HeightU: 1, NICs: 1}
-	if got := norm.Components[0]; got != want {
+	want := Component{ID: "c1", Name: "Box", Category: "other", Color: "#4b5563", HeightU: 1, NICs: 1,
+		Ports: []PortGroup{{Count: 1, Role: RoleDownlink}}}
+	if got := norm.Components[0]; !reflect.DeepEqual(got, want) {
 		t.Errorf("component = %+v, want %+v", got, want)
 	}
 	r := norm.Racks[0]
