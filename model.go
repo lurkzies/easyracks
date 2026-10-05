@@ -1,8 +1,9 @@
 package main
 
-// FormatVersion is the version written to every JSON file. Version 1 files are
-// still accepted; a version 1 session held a single "rack" and is upgraded.
-const FormatVersion = 2
+// FormatVersion is the version written to every JSON file. Older files are
+// still accepted: a version 1 session held a single "rack" and is upgraded, and
+// version 2 files simply have no PDUs or links.
+const FormatVersion = 3
 
 // Limits shared by validation and the frontend (served via /api/meta).
 const (
@@ -14,6 +15,9 @@ const (
 	MaxNameLen  = 100
 	MaxLabelLen = 64
 	MaxIDLen    = 64
+
+	MaxPDUsPerSide = 3
+	MaxOutlets     = 64 // per outlet type, per PDU
 )
 
 // FileType identifies which scope a JSON file holds.
@@ -51,18 +55,52 @@ type Rack struct {
 	Name       string      `json:"name"`
 	HeightU    int         `json:"heightU"`
 	Placements []Placement `json:"placements"`
+	PDUs       []PDU       `json:"pdus,omitempty"`
+}
+
+// PDU sides, as seen from the rear of the rack.
+const (
+	SideLeft  = "left"
+	SideRight = "right"
+)
+
+// PDU is a vertical (0U) power strip mounted on one side of a rack.
+// Within a side, PDUs are listed from the rack outward.
+type PDU struct {
+	ID    string `json:"id"`
+	Side  string `json:"side"`
+	Label string `json:"label,omitempty"`
+	C13   int    `json:"c13"`
+	C19   int    `json:"c19"`
+}
+
+// LinkEnd is one NIC: a placement and a port number from 1 to its component's NICs.
+type LinkEnd struct {
+	PlacementID string `json:"placementId"`
+	Port        int    `json:"port"`
+}
+
+// Link is a network cable between two NICs, in the same rack or across racks.
+type Link struct {
+	ID string  `json:"id"`
+	A  LinkEnd `json:"a"`
+	B  LinkEnd `json:"b"`
 }
 
 // File is the envelope for all three export scopes:
 //   - components: Components only
 //   - rack:       one Rack plus the definitions it uses
 //   - session:    user Components, presets the racks use, and the Racks
+//
+// Rack and session files also carry network Links; a rack file holds only the
+// links with both ends in its rack.
 type File struct {
 	Type       FileType    `json:"type"`
 	Version    int         `json:"version"`
 	Components []Component `json:"components"`
 	Rack       *Rack       `json:"rack,omitempty"`  // rack files, and version 1 sessions
 	Racks      []Rack      `json:"racks,omitempty"` // sessions
+	Links      []Link      `json:"links,omitempty"`
 }
 
 type Category struct {

@@ -11,6 +11,9 @@ This is a prototype: working state is kept in the browser, and a Go backend serv
 - **Rack layout**: place components with the add button on any empty U, or drag them from the library onto a rack. Placed components show their NICs and PSUs, and each rack's header shows its Us used and free and total power.
 - **Drag and drop**: drag a placed component to move it, within its rack or into another one; a preview shows where it will land and turns red if it won't fit. Escape cancels a drag, and the canvas scrolls when you drag near its edge. On touch screens, press and hold to pick something up.
 - **Placement editing**: click a placed component to label it (e.g. a hostname), move it to another rack or U, or remove it. Overlaps and components that don't fit are refused with a reason.
+- **Rear view**: switch between **Front** and **Rear** in the bar above the racks. The rear view shows every NIC as its own port, the rack's side-mounted PDUs, and the network cables between ports. Placing and dragging work the same in both views.
+- **Network links**: in the rear view, click a free port, then the port at the other end, to link them (in the same rack or across racks; Escape cancels). Each port takes one cable. Click a linked port to see or remove its link. Cables can be hidden with **Show cables**. Removing a component removes its links, and a component's NICs can't be reduced below a linked port.
+- **PDUs**: vertical (0U) power strips on the left or right side of a rack, as seen from the rear, up to 3 per side. Each has an optional label and a number of C13 and C19 outlets (up to 64 of each). In the rear view, use the **+** beside a rack to add one, or click a PDU to edit or delete it. The rack's header compares its PSU count with its outlets.
 - **Import/export**: export the component list, any single rack, or the whole session as JSON. Imports are validated by the server before anything changes.
 - **Autosave**: work is saved in the browser (localStorage) and survives a reload.
 
@@ -64,7 +67,7 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 ```json
 {
   "type": "session",
-  "version": 2,
+  "version": 3,
   "components": [
     { "id": "c_8f2a", "name": "Dell R750", "category": "server", "color": "#2563eb",
       "heightU": 2, "nics": 4, "psus": 2, "powerW": 800 }
@@ -72,8 +75,15 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
   "racks": [
     {
       "id": "r_1", "name": "Rack A", "heightU": 42,
-      "placements": [{ "id": "p_01", "componentId": "c_8f2a", "startU": 10, "label": "web-01" }]
+      "placements": [
+        { "id": "p_01", "componentId": "c_8f2a", "startU": 10, "label": "web-01" },
+        { "id": "p_02", "componentId": "preset:cisco-c3850-48t", "startU": 42, "label": "sw-01" }
+      ],
+      "pdus": [{ "id": "d_01", "side": "left", "label": "PDU-A1", "c13": 20, "c19": 4 }]
     }
+  ],
+  "links": [
+    { "id": "l_01", "a": { "placementId": "p_01", "port": 1 }, "b": { "placementId": "p_02", "port": 1 } }
   ]
 }
 ```
@@ -82,15 +92,17 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 - A **session** lists its racks in display order (left to right) under `racks`.
 - A **components** file holds your own components only.
 - A **rack** file holds one rack under `rack`, plus the definitions of every component it uses, so it can be imported on its own.
-- Rack and placement IDs are unique across a file.
+- **PDUs** are listed per rack under `pdus`. `side` is `left` or `right`, as seen from the rear; within a side they're listed from the rack outward. Each needs at least one outlet.
+- **Links** join two NICs, each given as a placement and a port numbered from 1 to its component's NIC count. A port can be in only one link. A session's links can span racks; a rack file holds only the links with both ends in that rack.
+- Rack, placement, PDU and link IDs are unique across a file.
 - Categories: `server`, `switch`, `router`, `pdu`, `patch-panel`, `other`.
-- Version 1 files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import.
+- Older files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import; version 2 files have no PDUs or links.
 
 What importing does:
 
 - **Session**: replaces everything (after asking, if you have work).
 - **Components**: merges into your library by ID; imported versions win. It's refused if it would break any of your racks.
-- **Rack**: adds the rack and its components to your session. If a rack with the same name already exists, you're asked whether to replace that rack or add the import as a new one (named e.g. "Rack A (2)"). It's refused if its component definitions would break your other racks.
+- **Rack**: adds the rack, its components, PDUs and links to your session. If a rack with the same name already exists, you're asked whether to replace that rack or add the import as a new one (named e.g. "Rack A (2)"). It's refused if its component definitions would break your other racks.
 - A component with a built-in preset's ID always uses the built-in definition. If the preset doesn't exist in this build, the component is imported as an ordinary one.
 
 ## API

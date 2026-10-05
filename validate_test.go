@@ -32,6 +32,14 @@ func session(cs []Component, racks ...Rack) File {
 	return File{Type: TypeSession, Version: FormatVersion, Components: cs, Racks: racks}
 }
 
+func link(id, pa string, a int, pb string, b int) Link {
+	return Link{ID: id, A: LinkEnd{PlacementID: pa, Port: a}, B: LinkEnd{PlacementID: pb, Port: b}}
+}
+
+func pdu(id, side string, c13, c19 int) PDU {
+	return PDU{ID: id, Side: side, C13: c13, C19: c19}
+}
+
 func hasErr(errs []string, substr string) bool {
 	for _, e := range errs {
 		if strings.Contains(e, substr) {
@@ -65,6 +73,16 @@ func TestValidate(t *testing.T) {
 	}
 	asRackFile := func(f *File) {
 		f.Type, f.Rack, f.Racks = TypeRack, &f.Racks[0], nil
+	}
+	// withLinks adds p2 at U3 (c1 has 4 NICs) and the given links.
+	withLinks := func(links ...Link) func(*File) {
+		return func(f *File) {
+			addPlacement("p2", 3)(f)
+			f.Links = links
+		}
+	}
+	withPDUs := func(pdus ...PDU) func(*File) {
+		return func(f *File) { f.Racks[0].PDUs = pdus }
 	}
 	tooMany := make([]Rack, MaxRacks+1)
 	for i := range tooMany {
@@ -110,6 +128,47 @@ func TestValidate(t *testing.T) {
 			f.Racks = append(f.Racks, rack("r2", "Rack B", Placement{ID: "p1", ComponentID: "c1", StartU: 5}))
 		}, `duplicate id "p1"`},
 		{"preset referenced but not carried", func(f *File) { f.Racks[0].Placements[0].ComponentID = "preset:hp-dl380-g6" }, ""},
+
+		{"link", withLinks(link("l1", "p1", 1, "p2", 4)), ""},
+		{"link between two ports of one unit", withLinks(link("l1", "p1", 1, "p1", 2)), ""},
+		{"link in a rack file", func(f *File) { withLinks(link("l1", "p1", 1, "p2", 4))(f); asRackFile(f) }, ""},
+		{"link across racks", func(f *File) {
+			f.Racks = append(f.Racks, rack("r2", "Rack B", Placement{ID: "p2", ComponentID: "c1", StartU: 1}))
+			f.Links = []Link{link("l1", "p1", 1, "p2", 1)}
+		}, ""},
+		{"link to another rack in a rack file", func(f *File) {
+			asRackFile(f)
+			f.Links = []Link{link("l1", "p1", 1, "p9", 1)}
+		}, `links[0].b: placementId "p9" does not match any placement`},
+		{"link port too high", withLinks(link("l1", "p1", 5, "p2", 1)), "links[0].a: port must be between 1 and 4"},
+		{"link port zero", withLinks(link("l1", "p1", 1, "p2", 0)), "links[0].b: port must be between 1 and 4"},
+		{"link to a unit without NICs", func(f *File) {
+			f.Components = append(f.Components, Component{ID: "c2", Name: "Blank", HeightU: 1})
+			f.Racks[0].Placements = append(f.Racks[0].Placements, Placement{ID: "p2", ComponentID: "c2", StartU: 3})
+			f.Links = []Link{link("l1", "p1", 1, "p2", 1)}
+		}, "Blank has no NICs"},
+		{"link to itself", withLinks(link("l1", "p1", 2, "p1", 2)), "both ends are the same port"},
+		{"port linked twice", withLinks(link("l1", "p1", 1, "p2", 1), link("l2", "p2", 2, "p1", 1)), `links[1]: port 1 of placement "p1" is already linked by links[0]`},
+		{"duplicate link id", withLinks(link("l1", "p1", 1, "p2", 1), link("l1", "p1", 2, "p2", 2)), `links[1]: duplicate id "l1"`},
+		{"links in a components file", func(f *File) {
+			f.Type, f.Racks = TypeComponents, nil
+			f.Links = []Link{link("l1", "p1", 1, "p1", 2)}
+		}, "cannot contain links"},
+
+		{"PDUs", withPDUs(pdu("d1", "left", 24, 6), pdu("d2", "right", 0, 12)), ""},
+		{"three PDUs a side", withPDUs(pdu("d1", "left", 1, 0), pdu("d2", "left", 1, 0), pdu("d3", "left", 1, 0)), ""},
+		{"four PDUs on one side", withPDUs(pdu("d1", "left", 1, 0), pdu("d2", "left", 1, 0), pdu("d3", "left", 1, 0), pdu("d4", "left", 1, 0)),
+			"racks[0] (Rack A): more than 3 PDUs on the left side"},
+		{"PDU side", withPDUs(pdu("d1", "top", 1, 0)), `racks[0].pdus[0]: side must be "left" or "right" (got "top")`},
+		{"PDU without outlets", withPDUs(pdu("d1", "left", 0, 0)), "needs at least one outlet"},
+		{"too many C13 outlets", withPDUs(pdu("d1", "left", 65, 0)), "c13 must be between 0 and 64"},
+		{"negative C19 outlets", withPDUs(pdu("d1", "right", 4, -1)), "c19 must be between 0 and 64"},
+		{"PDU id reused in another rack", func(f *File) {
+			withPDUs(pdu("d1", "left", 1, 0))(f)
+			r := rack("r2", "Rack B")
+			r.PDUs = []PDU{pdu("d1", "right", 1, 0)}
+			f.Racks = append(f.Racks, r)
+		}, `racks[1].pdus[0]: duplicate id "d1"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -155,13 +214,15 @@ func TestValidateNormalizes(t *testing.T) {
 		Rack{ID: "r1", Name: " R ", HeightU: 10, Placements: []Placement{
 			{ID: "p2", ComponentID: "c1", StartU: 5},
 			{ID: "p1", ComponentID: " c1", StartU: 2, Label: " web-01 "},
-		}},
+		}, PDUs: []PDU{{ID: " d1 ", Side: " Left ", Label: " A1 ", C13: 8}}},
 	)
+	f.Components[0].NICs = 1
+	f.Links = []Link{link(" l1 ", " p1", 1, "p2 ", 1)}
 	norm, errs := Validate(f, testPresets(t))
 	if len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
-	want := Component{ID: "c1", Name: "Box", Category: "other", Color: "#4b5563", HeightU: 1}
+	want := Component{ID: "c1", Name: "Box", Category: "other", Color: "#4b5563", HeightU: 1, NICs: 1}
 	if got := norm.Components[0]; got != want {
 		t.Errorf("component = %+v, want %+v", got, want)
 	}
@@ -174,6 +235,12 @@ func TestValidateNormalizes(t *testing.T) {
 	}
 	if p := r.Placements[0]; p.Label != "web-01" || p.ComponentID != "c1" {
 		t.Errorf("placement not trimmed: %+v", p)
+	}
+	if want := (PDU{ID: "d1", Side: "left", Label: "A1", C13: 8}); r.PDUs[0] != want {
+		t.Errorf("PDU = %+v, want %+v", r.PDUs[0], want)
+	}
+	if want := link("l1", "p1", 1, "p2", 1); norm.Links[0] != want {
+		t.Errorf("link = %+v, want %+v", norm.Links[0], want)
 	}
 	if f.Racks[0].Placements[0].ID != "p2" {
 		t.Error("Validate modified its input")
@@ -213,17 +280,22 @@ func TestBuildExport(t *testing.T) {
 		),
 		rack("r2", "Rack B", Placement{ID: "p3", ComponentID: "preset:hp-dl380-g6", StartU: 1}),
 	)
+	state.Links = []Link{
+		link("l1", "p1", 1, "p2", 1), // within Rack A
+		link("l2", "p1", 2, "p3", 1), // Rack A to Rack B
+	}
 	tests := []struct {
 		scope     FileType
 		rackID    string
 		wantIDs   string
 		wantRack  string // name of the single rack in a rack file
 		wantRacks int    // number of racks in a session file
+		wantLinks int
 	}{
-		{TypeComponents, "", "c1,c2", "", 0},
-		{TypeRack, "r1", "c1,preset:cisco-isr4331", "Rack A", 0},
-		{TypeRack, "r2", "preset:hp-dl380-g6", "Rack B", 0},
-		{TypeSession, "", "c1,c2,preset:cisco-isr4331,preset:hp-dl380-g6", "", 2},
+		{TypeComponents, "", "c1,c2", "", 0, 0},
+		{TypeRack, "r1", "c1,preset:cisco-isr4331", "Rack A", 0, 1},
+		{TypeRack, "r2", "preset:hp-dl380-g6", "Rack B", 0, 0},
+		{TypeSession, "", "c1,c2,preset:cisco-isr4331,preset:hp-dl380-g6", "", 2, 2},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.scope)+tt.rackID, func(t *testing.T) {
@@ -243,6 +315,9 @@ func TestBuildExport(t *testing.T) {
 			}
 			if gotRack != tt.wantRack || len(out.Racks) != tt.wantRacks {
 				t.Errorf("rack = %q, racks = %d; want %q, %d", gotRack, len(out.Racks), tt.wantRack, tt.wantRacks)
+			}
+			if len(out.Links) != tt.wantLinks {
+				t.Errorf("links = %+v, want %d", out.Links, tt.wantLinks)
 			}
 			if _, errs := Validate(out, presets); len(errs) > 0 {
 				t.Errorf("exported file does not validate: %v", errs)

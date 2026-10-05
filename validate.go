@@ -46,8 +46,11 @@ func loadPresets(data []byte) (*Presets, error) {
 
 type validator struct {
 	errs []string
-	// Rack and placement IDs must be unique across the whole file.
-	rackIDs, placementIDs map[string]bool
+	// Rack, placement, PDU and link IDs must be unique across the whole file.
+	rackIDs, placementIDs, pduIDs, linkIDs map[string]bool
+	// placed maps each placement whose component is known to that component,
+	// so links can check their ports.
+	placed map[string]Component
 }
 
 func (v *validator) addf(path, format string, args ...any) {
@@ -97,7 +100,10 @@ func (v *validator) intRange(path, field string, n, min, max int) {
 // from the result, because the built-in definition always wins over a copy
 // carried in a file.
 func Validate(f File, presets *Presets) (File, []string) {
-	v := &validator{rackIDs: map[string]bool{}, placementIDs: map[string]bool{}}
+	v := &validator{
+		rackIDs: map[string]bool{}, placementIDs: map[string]bool{}, pduIDs: map[string]bool{}, linkIDs: map[string]bool{},
+		placed: map[string]Component{},
+	}
 	out := File{Type: f.Type, Version: FormatVersion, Components: []Component{}}
 
 	switch f.Type {
@@ -146,6 +152,9 @@ func Validate(f File, presets *Presets) (File, []string) {
 		if f.Rack != nil || len(f.Racks) > 0 {
 			v.addf("rack", "a components file cannot contain racks")
 		}
+		if len(f.Links) > 0 {
+			v.addf("links", "a components file cannot contain links")
+		}
 	case TypeRack:
 		if len(f.Racks) > 0 {
 			v.addf("racks", `a rack file holds one rack, under "rack"`)
@@ -173,6 +182,9 @@ func Validate(f File, presets *Presets) (File, []string) {
 		for i, r := range racks {
 			out.Racks = append(out.Racks, v.rack(fmt.Sprintf("racks[%d]", i), r, defs))
 		}
+	}
+	if f.Type != TypeComponents && len(f.Links) > 0 {
+		out.Links = v.links(f.Links)
 	}
 	return out, v.errs
 }
@@ -225,6 +237,9 @@ func (v *validator) rack(path string, r Rack, defs map[string]Component) Rack {
 			v.addf(ppath, "componentId %q does not match any component", p.ComponentID)
 			continue
 		}
+		if p.ID != "" {
+			v.placed[p.ID] = def
+		}
 		if !rackOK || def.HeightU < 1 || def.HeightU > MaxRackU {
 			continue // already reported; geometry can't be checked
 		}
@@ -250,7 +265,82 @@ func (v *validator) rack(path string, r Rack, defs map[string]Component) Rack {
 	sort.SliceStable(r.Placements, func(i, j int) bool {
 		return r.Placements[i].StartU < r.Placements[j].StartU
 	})
+
+	perSide := map[string]int{}
+	for i, d := range r.PDUs {
+		dpath := fmt.Sprintf("%s.pdus[%d]", path, i)
+		if d.Label != "" {
+			dpath += fmt.Sprintf(" (%s)", d.Label)
+		}
+		v.id(dpath, d.ID)
+		v.unique(dpath, d.ID, v.pduIDs)
+		v.text(dpath, "label", d.Label, false, MaxLabelLen)
+		switch d.Side {
+		case SideLeft, SideRight:
+			if perSide[d.Side]++; perSide[d.Side] == MaxPDUsPerSide+1 {
+				v.addf(at, "more than %d PDUs on the %s side", MaxPDUsPerSide, d.Side)
+			}
+		default:
+			v.addf(dpath, "side must be %q or %q (got %q)", SideLeft, SideRight, d.Side)
+		}
+		v.intRange(dpath, "c13", d.C13, 0, MaxOutlets)
+		v.intRange(dpath, "c19", d.C19, 0, MaxOutlets)
+		if d.C13 == 0 && d.C19 == 0 {
+			v.addf(dpath, "needs at least one outlet")
+		}
+	}
 	return r
+}
+
+// links checks the network links against the placements recorded while
+// checking racks, and returns them normalized. Each NIC takes one cable.
+func (v *validator) links(links []Link) []Link {
+	used := map[LinkEnd]int{} // NIC -> index of the link using it
+	out := make([]Link, 0, len(links))
+	for i, l := range links {
+		l = normalizeLink(l)
+		path := fmt.Sprintf("links[%d]", i)
+		v.id(path, l.ID)
+		v.unique(path, l.ID, v.linkIDs)
+		okA, okB := v.linkEnd(path+".a", l.A), v.linkEnd(path+".b", l.B)
+		switch {
+		case l.A == l.B:
+			if okA {
+				v.addf(path, "both ends are the same port")
+			}
+		default:
+			for _, e := range []struct {
+				end LinkEnd
+				ok  bool
+			}{{l.A, okA}, {l.B, okB}} {
+				if !e.ok {
+					continue
+				}
+				if other, taken := used[e.end]; taken {
+					v.addf(path, "port %d of placement %q is already linked by links[%d]", e.end.Port, e.end.PlacementID, other)
+				} else {
+					used[e.end] = i
+				}
+			}
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func (v *validator) linkEnd(path string, e LinkEnd) bool {
+	def, ok := v.placed[e.PlacementID]
+	switch {
+	case !ok:
+		v.addf(path, "placementId %q does not match any placement", e.PlacementID)
+	case def.NICs == 0:
+		v.addf(path, "%s has no NICs to link", def.Name)
+	case e.Port < 1 || e.Port > def.NICs:
+		v.addf(path, "port must be between 1 and %d for %s (got %d)", def.NICs, def.Name, e.Port)
+	default:
+		return true
+	}
+	return false
 }
 
 func normalizeComponent(c Component) Component {
@@ -283,7 +373,24 @@ func normalizeRack(r Rack) Rack {
 		ps[i] = p
 	}
 	r.Placements = ps
+	if len(r.PDUs) > 0 {
+		ds := make([]PDU, len(r.PDUs))
+		for i, d := range r.PDUs {
+			d.ID = strings.TrimSpace(d.ID)
+			d.Side = strings.ToLower(strings.TrimSpace(d.Side))
+			d.Label = strings.TrimSpace(d.Label)
+			ds[i] = d
+		}
+		r.PDUs = ds
+	}
 	return r
+}
+
+func normalizeLink(l Link) Link {
+	l.ID = strings.TrimSpace(l.ID)
+	l.A.PlacementID = strings.TrimSpace(l.A.PlacementID)
+	l.B.PlacementID = strings.TrimSpace(l.B.PlacementID)
+	return l
 }
 
 // BuildExport validates the app state (a session) and returns the file for
@@ -313,6 +420,7 @@ func BuildExport(scope FileType, rackID string, state File, presets *Presets) (F
 			return File{}, []string{fmt.Sprintf("rack: no rack with id %q", rackID)}
 		}
 		out.Rack = r
+		out.Links = linksWithin(norm.Links, *r)
 		used := usedIDs(*r)
 		out.Components = []Component{}
 		for _, c := range norm.Components {
@@ -323,6 +431,7 @@ func BuildExport(scope FileType, rackID string, state File, presets *Presets) (F
 		out.Components = append(out.Components, usedPresets(presets, *r)...)
 	case TypeSession:
 		out.Racks = norm.Racks
+		out.Links = norm.Links
 		out.Components = append(norm.Components, usedPresets(presets, norm.Racks...)...)
 	}
 	return out, nil
@@ -335,6 +444,21 @@ func findRack(racks []Rack, id string) *Rack {
 		}
 	}
 	return nil
+}
+
+// linksWithin returns the links with both ends in r, or nil if there are none.
+func linksWithin(links []Link, r Rack) []Link {
+	in := map[string]bool{}
+	for _, p := range r.Placements {
+		in[p.ID] = true
+	}
+	var out []Link
+	for _, l := range links {
+		if in[l.A.PlacementID] && in[l.B.PlacementID] {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func usedIDs(racks ...Rack) map[string]bool {

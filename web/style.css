@@ -30,6 +30,10 @@
   --slot-icon: rgb(255 255 255 / 0.26);
   --slot-hover: rgb(96 165 250 / 0.16);
   --slot-active: #93c5fd;
+  --pdu-body: #23272e;
+  --pdu-edge: #3b414b;
+  --pdu-ink: #b6bfcc;
+  --warn-text: #b45309;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
@@ -56,6 +60,9 @@
     --rack-hole: #14171b;
     --rack-bay: #0b0d10;
     --rack-shadow: 0 14px 36px rgb(0 0 0 / 0.45);
+    --pdu-body: #1b1e24;
+    --pdu-edge: #363c47;
+    --warn-text: #fbbf24;
   }
 }
 
@@ -308,8 +315,38 @@ h1, h2, h3 { margin: 0; }
 }
 .canvas-totals { font-weight: 550; color: var(--text); }
 
+/* Front / rear switch */
+.seg { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--surface-2); }
+.seg-btn {
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+}
+.seg-btn:hover { color: var(--text); }
+.seg-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cable-toggle { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.cable-toggle input { margin: 0; accent-color: var(--accent); }
+.link-status { display: inline-flex; align-items: center; gap: 8px; font-weight: 550; color: var(--text); }
+.link-cancel {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.link-cancel:hover { color: var(--text); background: var(--surface-hover); }
+
 /* Racks stand side by side on a common floor. */
 .rack-row {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: 48px;
@@ -329,6 +366,7 @@ h1, h2, h3 { margin: 0; }
 }
 .rack-heading { min-width: 0; }
 .rack-title { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
+.stat-warn { font-weight: 600; color: var(--warn-text); }
 .rack-stats { margin: 2px 0 0; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .rack-actions { display: flex; flex: none; align-items: center; gap: 2px; }
 .rack-actions .btn-sm { margin-left: 4px; }
@@ -412,6 +450,9 @@ h1, h2, h3 { margin: 0; }
 .rack-legend { display: flex; gap: 14px; }
 .rack-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .rack-legend .nic, .rack-legend .psu { background: var(--text-faint); box-shadow: none; }
+.rack-legend .linked-sample { background: #38bdf8; }
+.rack-legend .outlet { background: var(--surface-2); border-color: var(--text-faint); }
+.rack-legend .outlet.c19 { border-color: #d97706; }
 
 /* ---- Mounted units (also used for the component preview) ---- */
 
@@ -462,9 +503,135 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   .unit-face { gap: 6px; padding: 0 6px; }
 }
 
+/* ---- Rear view: ports, PDUs and cables ---- */
+
+.unit-rear { cursor: grab; }
+.unit-rear:hover { filter: brightness(1.1); }
+.unit-label {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* Ports leave little room on a crowded unit: keep the label, and shorten the model name first. */
+.unit-rear .unit-primary { flex-shrink: 0; max-width: 100%; }
+.unit-label:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; border-radius: 2px; }
+
+.ports {
+  --port-w: 9px;
+  --port-h: 7px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--port-w);
+  gap: 2px;
+}
+.port {
+  display: block;
+  width: var(--port-w);
+  height: var(--port-h);
+  padding: 0;
+  border: 0;
+  border-radius: 1.5px;
+  background: rgb(0 0 0 / 0.45);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
+  cursor: pointer;
+}
+.port:hover { box-shadow: inset 0 0 0 1px #fff; }
+.port.linked { background: var(--cable); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35); }
+.port:focus-visible, .port.hot { outline: 2px solid #fff; outline-offset: 1px; }
+.port.selected { background: #fff; outline: 2px solid #60a5fa; outline-offset: 1px; animation: port-pulse 1s ease-in-out infinite alternate; }
+@keyframes port-pulse { to { outline-color: transparent; } }
+/* While a link is being made, free ports show they can be picked. */
+.linking .port:not(.linked, .selected) { box-shadow: inset 0 0 0 1px #93c5fd; }
+@container (max-width: 560px) {
+  .ports { --port-w: 6px; gap: 1px; }
+}
+
+/* PDUs stand beside the rack and span its full height. */
+.rack-body { display: flex; gap: 6px; }
+.pdu-side { display: flex; gap: 4px; }
+.pdu, .pdu-add {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  width: 24px;
+  border-radius: 5px;
+  font: inherit;
+  cursor: pointer;
+}
+.pdu {
+  gap: 6px;
+  padding: 8px 0 6px;
+  border: 1px solid var(--pdu-edge);
+  background: var(--pdu-body);
+  box-shadow: var(--rack-shadow);
+  color: var(--pdu-ink);
+}
+.pdu:hover { border-color: var(--slot-active); }
+.pdu:focus-visible, .pdu-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pdu-name {
+  flex: none;
+  max-height: 56px;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+.outlets { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 3px; min-height: 0; overflow: hidden; }
+.outlet { display: block; flex: none; border: 1px solid rgb(255 255 255 / 0.32); background: #0b0d10; }
+.outlet.c13 { width: 11px; height: 7px; border-radius: 1px 1px 3px 3px; }
+.outlet.c19 { width: 14px; height: 9px; border-radius: 2px; border-color: #d97706; }
+.pdu .more { font-size: 9px; }
+.pdu-add {
+  justify-content: center;
+  padding: 0;
+  border: 1.5px dashed var(--border);
+  background: transparent;
+  color: var(--text-faint);
+}
+.pdu-add:hover { border-color: var(--accent); color: var(--accent); }
+.pdu-add .icon { width: 14px; height: 14px; }
+
+.cables {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.cable path { fill: none; stroke-linecap: round; }
+.cable-casing { stroke: rgb(0 0 0 / 0.5); stroke-width: 4; }
+.cable-wire { stroke: var(--cable); stroke-width: 2; }
+.cable.hot .cable-casing { stroke-width: 6; }
+.cable.hot .cable-wire { stroke-width: 3.5; }
+.cables:has(.hot) .cable:not(.hot) { opacity: 0.2; }
+body.dragging .cables { opacity: 0.2; }
+
+.link-ends {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 14px 0 0;
+  padding: 0 0 0 16px;
+  border-left: 3px solid var(--cable);
+  list-style: none;
+}
+.link-ends li { display: flex; flex-direction: column; }
+.link-end-name { font-weight: 600; }
+.link-end-where { font-size: 12.5px; color: var(--text-muted); }
+
 /* ---- Drag and drop ---- */
 
-button.unit, .lib-item[data-drag] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+button.unit, .unit-rear, .lib-item[data-drag] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .lib-item[data-drag] { cursor: grab; }
 .lib-item[data-drag] .icon-btn { cursor: pointer; }
 body.dragging, body.dragging * { cursor: grabbing !important; }
@@ -562,6 +729,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .push-left { margin-right: auto; }
 .field-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; }
 .field-row-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.field-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .field-row > .field { min-width: 0; }
 .input-color { width: 64px; height: 38px; padding: 3px; cursor: pointer; }
 .dialog .field-hint { margin-top: 6px; font-size: 12.5px; color: var(--text-muted); }

@@ -190,6 +190,52 @@
     </form>
   </dialog>
 
+  <dialog id="pdu-dialog" class="dialog" aria-labelledby="pdu-title" aria-describedby="pdu-sub">
+    <form id="pdu-form" novalidate>
+      <h2 id="pdu-title">Add PDU</h2>
+      <p id="pdu-sub" class="dialog-sub"></p>
+      <label class="field">
+        <span class="field-label">Label (optional)</span>
+        <input id="pdu-label" class="input" maxlength="64" autocomplete="off" placeholder="e.g. PDU-A1">
+      </label>
+      <label class="field">
+        <span class="field-label">Side (seen from the rear)</span>
+        <select id="pdu-side" class="input">
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+        </select>
+      </label>
+      <div class="field-row field-row-2">
+        <label class="field">
+          <span class="field-label">C13 outlets</span>
+          <input id="pdu-c13" class="input" type="number" min="0" step="1">
+        </label>
+        <label class="field">
+          <span class="field-label">C19 outlets</span>
+          <input id="pdu-c19" class="input" type="number" min="0" step="1">
+        </label>
+      </div>
+      <p class="field-hint">C13 takes the standard plug on most servers and switches; C19 takes the larger, higher-current plug.</p>
+      <p id="pdu-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="pdu-delete" type="button" class="btn btn-danger-ghost push-left">Delete PDU</button>
+        <button type="button" class="btn btn-outline" data-close>Cancel</button>
+        <button id="pdu-submit" type="submit" class="btn btn-primary">Add PDU</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="link-dialog" class="dialog" aria-labelledby="link-title">
+    <form method="dialog">
+      <h2 id="link-title">Network link</h2>
+      <ul id="link-ends" class="link-ends"></ul>
+      <div class="dialog-actions">
+        <button id="link-remove" type="button" class="btn btn-danger-ghost push-left">Remove link</button>
+        <button class="btn btn-primary" value="ok" autofocus>Done</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="errors-dialog" class="dialog dialog-wide" aria-labelledby="errors-title" aria-describedby="errors-message">
     <form method="dialog">
       <h2 id="errors-title"></h2>

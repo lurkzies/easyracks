@@ -4,17 +4,20 @@
 // localStorage after every change, and the UI is re-rendered from it.
 
 const STORAGE_KEY = 'rackplanner.session';
+const VIEW_KEY = 'rackplanner.view';
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
-const FORMAT_VERSION = 2;
+const FORMAT_VERSION = 3;
 
 const app = {
   meta: { version: FORMAT_VERSION, limits: {}, categories: [], presets: [] }, // from GET /api/meta
   metaLoaded: false,
   state: emptyState(),
+  // How racks are drawn ('front' or 'rear') and whether cables show in the rear view.
+  view: { side: 'front', cables: true },
 };
 
 function emptyState() {
-  return { version: FORMAT_VERSION, components: [], racks: [] };
+  return { version: FORMAT_VERSION, components: [], racks: [], links: [] };
 }
 
 // ---- Persistence ----
@@ -29,6 +32,7 @@ function loadState() {
         version: FORMAT_VERSION,
         components: Array.isArray(saved.components) ? saved.components : [],
         racks: racks.map(sanitizeRack).filter(Boolean),
+        links: Array.isArray(saved.links) ? saved.links : [],
       };
     }
   } catch {
@@ -39,7 +43,11 @@ function loadState() {
 
 function sanitizeRack(rack) {
   if (!rack || typeof rack !== 'object' || !Number.isInteger(rack.heightU) || rack.heightU < 1) return null;
-  return { ...rack, placements: Array.isArray(rack.placements) ? rack.placements : [] };
+  return {
+    ...rack,
+    placements: Array.isArray(rack.placements) ? rack.placements : [],
+    pdus: Array.isArray(rack.pdus) ? rack.pdus : [],
+  };
 }
 
 function saveState() {
@@ -50,9 +58,31 @@ function saveState() {
   }
 }
 
-// update applies a change to the state, saves it, and re-renders.
+function loadView() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(VIEW_KEY));
+    return { side: saved?.side === 'rear' ? 'rear' : 'front', cables: saved?.cables !== false };
+  } catch {
+    return { side: 'front', cables: true };
+  }
+}
+
+function setView(change) {
+  Object.assign(app.view, change);
+  if (app.view.side !== 'rear') linking = null;
+  try {
+    localStorage.setItem(VIEW_KEY, JSON.stringify(app.view));
+  } catch {
+    // Storage blocked: the view just won't be remembered.
+  }
+  render();
+}
+
+// update applies a change to the state, drops links whose ports no longer
+// exist, saves it, and re-renders.
 function update(change) {
   change(app.state);
+  pruneLinks(app.state);
   saveState();
   render();
 }
@@ -180,6 +210,83 @@ function firstConflict(rack, heightFn) {
   return '';
 }
 
+// ---- Network links ----
+// A link joins two NICs: { id, a: { placementId, port }, b: { placementId, port } },
+// with ports numbered from 1. Each NIC takes at most one link.
+
+let linking = null; // the first end picked while making a link, or null
+let linkByEnd = new Map(); // endKey -> link, rebuilt on every render
+
+const endKey = (e) => `${e.placementId}#${e.port}`;
+const sameEnd = (x, y) => x.placementId === y.placementId && x.port === y.port;
+const linkAt = (e) => linkByEnd.get(endKey(e));
+const otherEnd = (link, e) => (sameEnd(link.a, e) ? link.b : link.a);
+const linksOf = (placementIds) => app.state.links.filter((l) => placementIds.has(l.a.placementId) || placementIds.has(l.b.placementId));
+
+function indexLinks() {
+  linkByEnd = new Map();
+  for (const l of app.state.links) {
+    linkByEnd.set(endKey(l.a), l);
+    linkByEnd.set(endKey(l.b), l);
+  }
+}
+
+// endName describes a NIC, e.g. "web-01 (Dell R750) NIC 2", naming the rack when there's more than one.
+function endName(e) {
+  const found = locatePlacement(e.placementId);
+  if (!found) return `NIC ${e.port}`;
+  const inRack = app.state.racks.length > 1 ? ` in ${found.rack.name}` : '';
+  return `${placementName(found.p)} NIC ${e.port}${inRack}`;
+}
+
+// endExists says whether a NIC is still there. A placement whose component
+// isn't known (e.g. presets failed to load) keeps its links, since its port
+// count can't be checked.
+function endExists(e, placements) {
+  const p = placements.get(e?.placementId);
+  if (!p || !Number.isInteger(e.port) || e.port < 1) return false;
+  const c = findComponent(p.componentId);
+  return !c || e.port <= c.nics;
+}
+
+// linksAmong keeps the links whose NICs all exist in racks.
+function linksAmong(links, racks) {
+  const placements = new Map(racks.flatMap((r) => r.placements).map((p) => [p.id, p]));
+  return links.filter((l) => endExists(l.a, placements) && endExists(l.b, placements));
+}
+
+function pruneLinks(s) {
+  s.links = linksAmong(s.links, s.racks);
+  if (linking && !linksAmong([{ a: linking, b: linking }], s.racks).length) linking = null;
+}
+
+// Cable colors are picked from the link ID, so a cable keeps its color as others come and go.
+const CABLE_COLORS = ['#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#a78bfa', '#2dd4bf', '#f87171'];
+
+function cableColor(id) {
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return CABLE_COLORS[h % CABLE_COLORS.length];
+}
+
+// ---- PDUs ----
+// Vertical (0U) power strips on either side of a rack, as seen from the rear:
+// { id, side: 'left' | 'right', label?, c13, c19 }. Within a side, PDUs are
+// listed from the rack outward.
+
+const maxPdusPerSide = () => limit('maxPdusPerSide', 3);
+const pdusOn = (rack, side) => rack.pdus.filter((d) => d.side === side);
+const sideName = (side) => (side === 'left' ? 'Left' : 'Right');
+
+function pduName(rack, d) {
+  if (d.label) return d.label;
+  return `${sideName(d.side)} PDU ${pdusOn(rack, d.side).indexOf(d) + 1}`;
+}
+
+function pduSpec(d) {
+  return [d.c13 && `${d.c13} × C13`, d.c19 && `${d.c19} × C19`].filter(Boolean).join(' · ');
+}
+
 // nextRackName suggests "Rack A" through "Rack Z", then "Rack 27" and up.
 function nextRackName() {
   const taken = new Set(app.state.racks.map((r) => r.name));
@@ -198,13 +305,22 @@ function uniqueRackName(name) {
   }
 }
 
-// copyRack gives a rack (and every placement in it) fresh IDs.
-function copyRack(rack, name = rack.name) {
+// copyRack gives a rack (and every placement and PDU in it) fresh IDs. Of
+// links, it copies those with both ends in the rack, onto the new IDs.
+function copyRack(rack, name = rack.name, links = []) {
+  const ids = new Map(rack.placements.map((p) => [p.id, newId('p')]));
+  const remap = (e) => ({ placementId: ids.get(e.placementId), port: e.port });
   return {
-    id: newId('r'),
-    name,
-    heightU: rack.heightU,
-    placements: rack.placements.map((p) => ({ ...p, id: newId('p') })),
+    rack: {
+      id: newId('r'),
+      name,
+      heightU: rack.heightU,
+      placements: rack.placements.map((p) => ({ ...p, id: ids.get(p.id) })),
+      pdus: (rack.pdus ?? []).map((d) => ({ ...d, id: newId('d') })),
+    },
+    links: links
+      .filter((l) => ids.has(l.a.placementId) && ids.has(l.b.placementId))
+      .map((l) => ({ id: newId('l'), a: remap(l.a), b: remap(l.b) })),
   };
 }
 
@@ -284,10 +400,14 @@ function scrollRackIntoView(id) {
 // ---- Rendering ----
 
 function render() {
+  indexLinks();
   renderActions();
   renderLibrary();
   renderCanvas();
+  drawCables();
 }
+
+const isRear = () => app.view.side === 'rear';
 
 function renderActions() {
   setDisabled($('#btn-export'), isEmpty(), 'Nothing to export yet');
@@ -348,15 +468,19 @@ function libraryItem(c, builtin) {
 function renderCanvas() {
   const { racks } = app.state;
   $('#canvas-empty').hidden = racks.length > 0;
+  $('#rack-view').classList.toggle('rear', isRear());
+  $('#rack-view').classList.toggle('linking', Boolean(linking));
   $('#rack-view').replaceChildren(...(racks.length ? [
     canvasBar(),
     el('div', { class: 'rack-row' }, racks.map(rackView), addRackTile()),
   ] : []));
 }
 
-// canvasBar holds the NIC/PSU legend and, with several racks, totals across them.
+// canvasBar holds the front/rear switch, the legend and, with several racks,
+// totals across them. While a link is being made, it says what to do next.
 function canvasBar() {
-  const { racks } = app.state;
+  const { racks, links } = app.state;
+  const rear = isRear();
   let totals = null;
   if (racks.length > 1) {
     const sum = { heightU: 0, usedU: 0, freeU: 0, powerW: 0 };
@@ -370,12 +494,30 @@ function canvasBar() {
     totals = el('span', { class: 'canvas-totals' },
       `${plural(racks.length, 'rack')} · ${sum.usedU} of ${sum.heightU}U used · ${sum.freeU}U free · ${sum.powerW.toLocaleString()} W`);
   }
+  const viewButton = (side, label) => el('button', {
+    type: 'button',
+    class: 'seg-btn',
+    'aria-pressed': String(app.view.side === side),
+    onclick: () => setView({ side }),
+  }, label);
   return el('div', { class: 'canvas-bar' },
+    el('span', { class: 'seg', role: 'group', 'aria-label': 'Rack view' }, viewButton('front', 'Front'), viewButton('rear', 'Rear')),
     totals,
-    el('span', { class: 'rack-legend', 'aria-hidden': 'true' },
-      el('span', {}, el('i', { class: 'nic' }), 'NIC'),
-      el('span', {}, el('i', { class: 'psu' }), 'PSU'),
-    ),
+    rear && links.length > 0 && el('span', {}, plural(links.length, 'link')),
+    linking
+      ? el('span', { class: 'link-status', role: 'status' },
+        `Linking ${endName(linking)}: pick the other port.`,
+        el('button', { type: 'button', class: 'link-cancel', onclick: cancelLinking }, 'Cancel'))
+      : el('span', { class: 'rack-legend', 'aria-hidden': 'true' },
+        el('span', {}, el('i', { class: 'nic' }), 'NIC'),
+        rear && el('span', {}, el('i', { class: 'nic linked-sample' }), 'Linked'),
+        el('span', {}, el('i', { class: 'psu' }), 'PSU'),
+        rear && el('span', {}, el('i', { class: 'outlet c13' }), 'C13'),
+        rear && el('span', {}, el('i', { class: 'outlet c19' }), 'C19'),
+      ),
+    rear && links.length > 0 && el('label', { class: 'cable-toggle' },
+      el('input', { type: 'checkbox', checked: app.view.cables, onchange: (e) => setView({ cables: e.target.checked }) }),
+      'Show cables'),
   );
 }
 
@@ -388,6 +530,7 @@ function rackView(rack, index, racks) {
         el('h2', { class: 'rack-title' }, rack.name),
         el('p', { class: 'rack-stats' },
           `${stats.usedU} of ${rack.heightU}U used · ${stats.freeU}U free · ${stats.powerW.toLocaleString()} W`),
+        isRear() && powerStats(rack),
       ),
       el('div', { class: 'rack-actions' },
         many && iconButton('i-left', `Move ${rack.name} left`, () => moveRack(rack.id, -1), { disabled: index === 0 }),
@@ -397,8 +540,24 @@ function rackView(rack, index, racks) {
           icon('i-edit'), 'Edit'),
       ),
     ),
-    rackGrid(rack),
+    isRear()
+      ? el('div', { class: 'rack-body' }, pduSide(rack, 'left'), rackGrid(rack), pduSide(rack, 'right'))
+      : rackGrid(rack),
   );
+}
+
+// powerStats compares the PSUs in a rack with the outlets on its PDUs.
+function powerStats(rack) {
+  const psus = rack.placements.reduce((n, p) => n + Math.max(0, componentOf(p).psus), 0);
+  const c13 = rack.pdus.reduce((n, d) => n + d.c13, 0);
+  const c19 = rack.pdus.reduce((n, d) => n + d.c19, 0);
+  const outlets = c13 + c19;
+  const parts = rack.pdus.length
+    ? [plural(rack.pdus.length, 'PDU'), `${c13} C13 + ${c19} C19 outlets`]
+    : ['No PDUs'];
+  return el('p', { class: 'rack-stats' },
+    `${parts.join(' · ')} · ${plural(psus, 'PSU')}`,
+    psus > outlets && el('span', { class: 'stat-warn' }, ` · ${psus - outlets} short`));
 }
 
 function addRackTile() {
@@ -429,7 +588,7 @@ function rackGrid(rack) {
     );
     if (!occ[u]) cells.push(emptySlot(rack, u, gridRow));
   }
-  for (const p of rack.placements) cells.push(mountedUnit(rack, p, rowOf));
+  for (const p of rack.placements) cells.push(isRear() ? rearUnit(rack, p, rowOf) : mountedUnit(rack, p, rowOf));
   return el('div', {
     class: 'rack',
     role: 'group',
@@ -462,6 +621,171 @@ function mountedUnit(rack, p, rowOf) {
     onclick: () => openPlacementDialog(p.id),
     onpointerdown: (e) => beginPress(e, { componentId: p.componentId, placementId: p.id, rackId: rack.id }),
   }, unitFace(c, p.label));
+}
+
+// rearUnit draws a component's back: its name (which opens the placement
+// dialog), every NIC as a port that can be linked, and its PSUs. It isn't a
+// button itself, so the ports inside it can be.
+function rearUnit(rack, p, rowOf) {
+  const c = componentOf(p);
+  const top = Math.min(topOf(p), rack.heightU);
+  const at = uRange(p.startU, top);
+  const psus = Math.max(0, c.psus);
+  const psuRows = Math.min(2 * c.heightU, 4);
+  return el('div', {
+    class: `${unitClass(c)} unit-rear`,
+    role: 'group',
+    'aria-label': `${placementName(p)}, ${rack.name} ${at}, rear`,
+    style: { ...unitColors(c), gridColumn: '3', gridRow: `${rowOf(top)} / span ${top - p.startU + 1}` },
+    onclick: (e) => {
+      if (!e.target.closest('.port, .unit-label')) openPlacementDialog(p.id);
+    },
+    onpointerdown: (e) => {
+      if (!e.target.closest('.port')) beginPress(e, { componentId: p.componentId, placementId: p.id, rackId: rack.id });
+    },
+  },
+    el('div', { class: 'unit-face' },
+      el('button', {
+        type: 'button',
+        class: 'unit-text unit-label',
+        title: `${placementName(p)} · ${at}\n${specLine(c)}`,
+        'aria-label': `${placementName(p)}, ${rack.name} ${at}. Edit placement.`,
+        onclick: () => openPlacementDialog(p.id),
+      },
+        el('span', { class: 'unit-primary' }, p.label || c.name),
+        p.label ? el('span', { class: 'unit-secondary' }, c.name) : null,
+      ),
+      el('div', { class: 'unit-ports' },
+        nicPorts(p, c),
+        psus > 0 && el('div', { class: 'psus', 'aria-hidden': 'true' },
+          Array.from({ length: Math.min(psus, psuRows) }, () => el('i', { class: 'psu' }))),
+        psus > psuRows && el('span', { class: 'more', 'aria-hidden': 'true' }, `+${psus - psuRows}`),
+      ),
+    ),
+  );
+}
+
+// nicPorts lays out every NIC, numbered down each column then across, as on
+// most switches: up to 12 per row, and up to two rows per U.
+function nicPorts(p, c) {
+  const n = Math.max(0, c.nics);
+  if (!n) return null;
+  const rows = Math.min(2 * c.heightU, Math.ceil(n / NICS_PER_ROW));
+  return el('div', { class: 'ports', style: { gridTemplateRows: `repeat(${rows}, var(--port-h))` } },
+    Array.from({ length: n }, (_, i) => portButton(p, i + 1)));
+}
+
+function portButton(p, port) {
+  const end = { placementId: p.id, port };
+  const link = linkAt(end);
+  const selected = linking && sameEnd(linking, end);
+  const state = link ? `linked to ${endName(otherEnd(link, end))}` : selected ? 'selected, pick the other end' : 'free';
+  const label = `${placementName(p)} NIC ${port}, ${state}`;
+  return el('button', {
+    type: 'button',
+    class: `port${link ? ' linked' : ''}${selected ? ' selected' : ''}`,
+    'data-end': endKey(end),
+    'data-link-id': link?.id,
+    style: link ? { '--cable': cableColor(link.id) } : null,
+    'aria-label': label,
+    title: label,
+    onclick: () => onPortClick(end),
+    onpointerenter: link ? () => highlightLink(link.id, true) : null,
+    onpointerleave: link ? () => highlightLink(link.id, false) : null,
+    onfocus: link ? () => highlightLink(link.id, true) : null,
+    onblur: link ? () => highlightLink(link.id, false) : null,
+  });
+}
+
+// pduSide draws the PDUs on one side of a rack, nearest first, plus an add
+// button on the outside while there's room for another.
+function pduSide(rack, side) {
+  const strips = pdusOn(rack, side).map((d) => pduStrip(rack, d));
+  const add = strips.length < maxPdusPerSide() && el('button', {
+    type: 'button',
+    class: 'pdu-add',
+    title: `Add a PDU on the ${side} of ${rack.name}`,
+    'aria-label': `Add a PDU on the ${side} of ${rack.name}`,
+    onclick: () => openPduDialog(rack.id, null, side),
+  }, icon('i-plus'));
+  return el('div', { class: `pdu-side pdu-side-${side}` },
+    side === 'left' ? [add, ...strips.reverse()] : [...strips, add]);
+}
+
+const U_PX = 26; // matches --u in style.css
+
+// pduStrip draws a PDU with as many of its outlets as fit the rack's height
+// (C19s first), and "+N" for the rest.
+function pduStrip(rack, d) {
+  const name = pduName(rack, d);
+  let room = rack.heightU * U_PX - 64; // less the name and the "+N"
+  const shown = [];
+  for (const kind of [...Array(d.c19).fill('c19'), ...Array(d.c13).fill('c13')]) {
+    room -= kind === 'c19' ? 12 : 10;
+    if (room < 0) break;
+    shown.push(kind);
+  }
+  const more = d.c13 + d.c19 - shown.length;
+  return el('button', {
+    type: 'button',
+    class: 'pdu',
+    title: `${name}\n${pduSpec(d)}`,
+    'aria-label': `${name}, ${pduSpec(d)}. Edit PDU.`,
+    onclick: () => openPduDialog(rack.id, d.id),
+  },
+    el('span', { class: 'pdu-name' }, name),
+    el('span', { class: 'outlets', 'aria-hidden': 'true' }, shown.map((kind) => el('i', { class: `outlet ${kind}` }))),
+    more > 0 && el('span', { class: 'more', 'aria-hidden': 'true' }, `+${more}`),
+  );
+}
+
+// ---- Cables ----
+// In the rear view, links are drawn as hanging cables on an SVG layer over the
+// row of racks, between the centers of their ports.
+
+function svgEl(tag, attrs = {}, ...children) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  node.append(...children);
+  return node;
+}
+
+function drawCables() {
+  const row = document.querySelector('#rack-view .rack-row');
+  row?.querySelector('.cables')?.remove();
+  if (!row || !isRear() || !app.view.cables || !app.state.links.length) return;
+  const origin = row.getBoundingClientRect();
+  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+  // A port is clipped when a unit has more NICs than fit; pin its cable to the unit's edge.
+  const pointOf = (e) => {
+    const port = row.querySelector(`.port[data-end="${CSS.escape(endKey(e))}"]`);
+    if (!port) return null;
+    const box = port.getBoundingClientRect();
+    const unit = port.closest('.unit').getBoundingClientRect();
+    return {
+      x: clamp(box.left + box.width / 2, unit.left, unit.right) - origin.left,
+      y: clamp(box.top + box.height / 2, unit.top, unit.bottom) - origin.top,
+    };
+  };
+  const svg = svgEl('svg', { class: 'cables', 'aria-hidden': 'true' });
+  for (const l of app.state.links) {
+    const a = pointOf(l.a);
+    const b = pointOf(l.b);
+    if (!a || !b) continue;
+    const sag = Math.min(90, 14 + Math.hypot(b.x - a.x, b.y - a.y) * 0.18);
+    const d = `M${a.x},${a.y} C${a.x},${a.y + sag} ${b.x},${b.y + sag} ${b.x},${b.y}`;
+    svg.append(svgEl('g', { class: 'cable', 'data-link-id': l.id, style: `--cable: ${cableColor(l.id)}` },
+      svgEl('path', { class: 'cable-casing', d }),
+      svgEl('path', { class: 'cable-wire', d }),
+    ));
+  }
+  row.append(svg);
+}
+
+function highlightLink(id, on) {
+  for (const node of document.querySelectorAll(`#rack-view [data-link-id="${CSS.escape(id)}"]`)) {
+    node.classList.toggle('hot', on);
+  }
 }
 
 const unitClass = (c) => `unit${c.heightU === 1 ? ' unit-1u' : ''}`;
@@ -668,7 +992,7 @@ function onRackSubmit(e) {
   const id = rack?.id ?? newId('r');
   update((s) => {
     if (rack) Object.assign(rack, { name, heightU });
-    else s.racks.push({ id, name, heightU, placements: [] });
+    else s.racks.push({ id, name, heightU, placements: [], pdus: [] });
   });
   $('#rack-dialog').close();
   toast(rack ? `Saved ${name}.` : `Created ${name} (${heightU}U).`);
@@ -678,10 +1002,13 @@ function onRackSubmit(e) {
 async function deleteRack() {
   const rack = rackById(editingRackId);
   const n = rack.placements.length;
+  const links = linksOf(new Set(rack.placements.map((p) => p.id))).length;
+  const contents = [n && plural(n, 'placed component'), rack.pdus.length && plural(rack.pdus.length, 'PDU'),
+    links && plural(links, 'network link')].filter(Boolean);
   const ok = await confirmDialog({
     title: `Delete "${rack.name}"?`,
-    message: n
-      ? `This removes the rack and its ${plural(n, 'placed component')}. Your component library is kept.`
+    message: contents.length
+      ? `This removes the rack and its ${contents.join(', ')}. Your component library is kept.`
       : 'This removes the rack. Your component library is kept.',
     confirmLabel: 'Delete rack',
     danger: true,
@@ -698,9 +1025,10 @@ function duplicateRack(id) {
   if (atRackLimit()) return;
   const i = app.state.racks.findIndex((r) => r.id === id);
   const source = app.state.racks[i];
-  const copy = copyRack(source, uniqueRackName(`${source.name} (copy)`));
+  const { rack: copy, links } = copyRack(source, uniqueRackName(`${source.name} (copy)`), app.state.links);
   update((s) => {
     s.racks.splice(i + 1, 0, copy);
+    s.links.push(...links);
   });
   toast(`Duplicated ${source.name} as ${copy.name}.`);
   scrollRackIntoView(copy.id);
@@ -786,6 +1114,10 @@ function componentFormError(c) {
       const conflict = firstConflict(rack, (p) => (p.componentId === id ? c.heightU : heightOf(p)));
       if (conflict) return `That height doesn't fit where it's placed: ${conflict}`;
     }
+    const cut = app.state.links.flatMap((l) => [l.a, l.b])
+      .filter((e) => e.port > c.nics && locatePlacement(e.placementId)?.p.componentId === id)
+      .sort((x, y) => y.port - x.port)[0];
+    if (cut) return `${endName(cut)} is linked. Remove its link before cutting NICs to ${c.nics}.`;
   }
   return '';
 }
@@ -832,7 +1164,7 @@ async function deleteComponent(id) {
     title: `Delete "${c.name}"?`,
     message: n
       ? `It's placed ${times}${rackCount > 1 ? ` across ${rackCount} racks` : ''}. `
-        + `Deleting it also removes ${n === 1 ? 'that placement' : 'those placements'}.`
+        + `Deleting it also removes ${n === 1 ? 'that placement' : 'those placements'} and their network links.`
       : 'It will be removed from your library.',
     confirmLabel: 'Delete',
     danger: true,
@@ -932,8 +1264,9 @@ function openPlacementDialog(id) {
   placementId = id;
   const { rack, p } = locatePlacement(id);
   const c = componentOf(p);
+  const linked = linksOf(new Set([id])).reduce((n, l) => n + (l.a.placementId === id) + (l.b.placementId === id), 0);
   $('#placement-title').textContent = c.name;
-  $('#placement-sub').textContent = specLine(c);
+  $('#placement-sub').textContent = linked ? `${specLine(c)} · ${linked} of ${c.nics} NICs linked` : specLine(c);
   $('#placement-label').value = p.label ?? '';
   $('#placement-rack').replaceChildren(...app.state.racks.map((r) => el('option', { value: r.id }, r.name)));
   $('#placement-rack').value = rack.id;
@@ -973,11 +1306,157 @@ function onPlacementSubmit(e) {
 
 function removePlacement() {
   const { rack, p } = locatePlacement(placementId);
+  const links = linksOf(new Set([p.id])).length;
   update(() => {
     rack.placements = rack.placements.filter((x) => x !== p);
   });
   $('#placement-dialog').close();
-  toast(`Removed ${placementName(p)} from ${rack.name}.`);
+  toast(`Removed ${placementName(p)} from ${rack.name}${links ? ` and its ${plural(links, 'link')}` : ''}.`);
+}
+
+// ---- Linking (rear view) ----
+// Click a free port to start a link, then another to finish it. Clicking a
+// linked port shows that link.
+
+function onPortClick(end) {
+  const link = linkAt(end);
+  if (!linking) {
+    if (link) openLinkDialog(link.id);
+    else {
+      linking = end;
+      render();
+    }
+  } else if (sameEnd(linking, end)) {
+    linking = null;
+    render();
+  } else if (link) {
+    toast(`${endName(end)} is already linked to ${endName(otherEnd(link, end))}.`, 'error');
+    return;
+  } else {
+    const a = linking;
+    linking = null;
+    update((s) => {
+      s.links.push({ id: newId('l'), a, b: end });
+    });
+    toast(`Linked ${endName(a)} to ${endName(end)}.`);
+  }
+  // Rendering replaced the port; keep keyboard focus on it.
+  document.querySelector(`#rack-view .port[data-end="${CSS.escape(endKey(end))}"]`)?.focus();
+}
+
+function cancelLinking() {
+  if (!linking) return false;
+  linking = null;
+  render();
+  return true;
+}
+
+let shownLinkId = null;
+
+function openLinkDialog(id) {
+  shownLinkId = id;
+  const link = app.state.links.find((l) => l.id === id);
+  const describe = (e) => {
+    const { rack, p } = locatePlacement(e.placementId);
+    return el('li', {},
+      el('span', { class: 'link-end-name' }, `${placementName(p)} · NIC ${e.port}`),
+      el('span', { class: 'link-end-where' }, `${rack.name}, ${uRange(p.startU, topOf(p))}`));
+  };
+  $('#link-ends').replaceChildren(describe(link.a), describe(link.b));
+  $('#link-ends').style.setProperty('--cable', cableColor(id));
+  $('#link-dialog').showModal();
+}
+
+function removeLink() {
+  const link = app.state.links.find((l) => l.id === shownLinkId);
+  $('#link-dialog').close();
+  if (!link) return;
+  update((s) => {
+    s.links = s.links.filter((l) => l !== link);
+  });
+  toast(`Removed the link between ${endName(link.a)} and ${endName(link.b)}.`);
+}
+
+// ---- PDU dialog (add / edit / delete) ----
+
+const pduForm = { rackId: null, pduId: null };
+
+function openPduDialog(rackId, pduId, side = 'left') {
+  Object.assign(pduForm, { rackId, pduId });
+  const rack = rackById(rackId);
+  const d = rack.pdus.find((x) => x.id === pduId);
+  $('#pdu-title').textContent = d ? `Edit ${pduName(rack, d)}` : 'Add PDU';
+  $('#pdu-sub').textContent = `${rack.name} · mounted vertically on the side, taking no rack units.`;
+  $('#pdu-submit').textContent = d ? 'Save' : 'Add PDU';
+  $('#pdu-delete').hidden = !d;
+  $('#pdu-label').value = d?.label ?? '';
+  for (const option of $('#pdu-side').options) {
+    const full = pdusOn(rack, option.value).filter((x) => x !== d).length >= maxPdusPerSide();
+    option.disabled = full;
+    option.textContent = `${sideName(option.value)}${full ? ' (full)' : ''}`;
+  }
+  $('#pdu-side').value = d?.side ?? side;
+  $('#pdu-c13').value = d?.c13 ?? 20;
+  $('#pdu-c19').value = d?.c19 ?? 4;
+  for (const input of [$('#pdu-c13'), $('#pdu-c19')]) input.max = limit('maxOutlets', 64);
+  showFormError('#pdu-error', '');
+  $('#pdu-dialog').showModal();
+  $('#pdu-label').focus();
+}
+
+function pduFormError(rack, d) {
+  const maxOutlets = limit('maxOutlets', 64);
+  if (d.label.length > limit('maxLabelLen', 64)) return `Keep the label under ${limit('maxLabelLen', 64)} characters.`;
+  const others = pdusOn(rack, d.side).filter((x) => x.id !== pduForm.pduId);
+  if (others.length >= maxPdusPerSide()) return `The ${d.side} side already has ${maxPdusPerSide()} PDUs.`;
+  for (const [label, n] of [['C13 outlets', d.c13], ['C19 outlets', d.c19]]) {
+    if (!Number.isInteger(n) || n < 0 || n > maxOutlets) return `${label} must be a whole number from 0 to ${maxOutlets}.`;
+  }
+  if (d.c13 + d.c19 === 0) return 'A PDU needs at least one outlet.';
+  return '';
+}
+
+function onPduSubmit(e) {
+  e.preventDefault();
+  const rack = rackById(pduForm.rackId);
+  const data = {
+    side: $('#pdu-side').value,
+    label: $('#pdu-label').value.trim(),
+    c13: Number($('#pdu-c13').value),
+    c19: Number($('#pdu-c19').value),
+  };
+  const error = pduFormError(rack, data);
+  showFormError('#pdu-error', error);
+  if (error) return;
+
+  const existing = rack.pdus.find((x) => x.id === pduForm.pduId);
+  const { label, ...rest } = data;
+  const fields = { ...rest, ...(label && { label }) };
+  update(() => {
+    if (!existing) {
+      rack.pdus.push({ id: newId('d'), ...fields });
+      return;
+    }
+    delete existing.label;
+    if (existing.side !== fields.side) {
+      // Moving sides: it goes on the outside of its new side.
+      rack.pdus = [...rack.pdus.filter((x) => x !== existing), Object.assign(existing, fields)];
+    } else Object.assign(existing, fields);
+  });
+  $('#pdu-dialog').close();
+  const d = rack.pdus.find((x) => x.id === pduForm.pduId) ?? rack.pdus.at(-1);
+  toast(existing ? `Saved ${pduName(rack, d)}.` : `Added ${pduName(rack, d)} to ${rack.name}.`);
+}
+
+function deletePdu() {
+  const rack = rackById(pduForm.rackId);
+  const d = rack.pdus.find((x) => x.id === pduForm.pduId);
+  const name = pduName(rack, d);
+  update(() => {
+    rack.pdus = rack.pdus.filter((x) => x !== d);
+  });
+  $('#pdu-dialog').close();
+  toast(`Deleted ${name} from ${rack.name}.`);
 }
 
 // ---- Drag and drop ----
@@ -1216,7 +1695,7 @@ function autoScrollStep() {
 
 // ---- Import / export ----
 
-const sessionFile = (s) => ({ type: 'session', version: FORMAT_VERSION, components: s.components, racks: s.racks });
+const sessionFile = (s) => ({ type: 'session', version: FORMAT_VERSION, components: s.components, racks: s.racks, links: s.links });
 
 async function postJSON(url, body) {
   return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
@@ -1293,14 +1772,14 @@ function mergeComponents(existing, incoming) {
 }
 
 // checkCandidate validates a would-be session on the server before it's applied.
-async function checkCandidate(components, racks, fileName, why) {
-  const check = await validateOnServer(JSON.stringify(sessionFile({ components, racks })));
+async function checkCandidate(components, racks, links, fileName, why) {
+  const check = await validateOnServer(JSON.stringify(sessionFile({ components, racks, links })));
   if (!check.ok) showErrors(`Can't import ${fileName}`, why, check.errors);
   return check.ok;
 }
 
 async function importSession(f, fileName) {
-  const racks = f.racks ?? [];
+  const racks = (f.racks ?? []).map(sanitizeRack);
   if (!isEmpty()) {
     const ok = await confirmDialog({
       title: 'Replace the current session?',
@@ -1313,6 +1792,7 @@ async function importSession(f, fileName) {
   update((s) => {
     s.components = f.components;
     s.racks = racks;
+    s.links = f.links ?? [];
   });
   toast(`Imported session: ${plural(f.components.length, 'component')} and ${plural(racks.length, 'rack')}.`);
 }
@@ -1323,9 +1803,9 @@ async function importComponents(f, fileName) {
     return;
   }
   const { merged, added, updated } = mergeComponents(app.state.components, f.components);
-  // Updated definitions may change heights of components already in racks.
+  // Updated definitions may change heights or NIC counts of components already in racks.
   const why = 'Importing these components would break your racks:';
-  if (!await checkCandidate(merged, app.state.racks, fileName, why)) return;
+  if (!await checkCandidate(merged, app.state.racks, app.state.links, fileName, why)) return;
   update((s) => {
     s.components = merged;
   });
@@ -1352,17 +1832,21 @@ async function importRack(f, fileName) {
     showErrors(`Can't import ${fileName}`, `A session can have up to ${maxRacks()} racks.`);
     return;
   }
-  // Fresh IDs so the import can't clash with racks or placements already here.
-  const incoming = copyRack(f.rack, mode === 'add' ? uniqueRackName(f.rack.name) : f.rack.name);
+  // Fresh IDs so the import can't clash with racks, placements or links already here.
+  const { rack: incoming, links: incomingLinks } = copyRack(
+    sanitizeRack(f.rack), mode === 'add' ? uniqueRackName(f.rack.name) : f.rack.name, f.links ?? []);
   const racks = mode === 'replace'
     ? app.state.racks.map((r) => (r === sameName ? { ...incoming, id: sameName.id } : r))
     : [...app.state.racks, incoming];
+  // Replacing a rack drops the links to the placements it had.
+  const links = [...linksAmong(app.state.links, racks), ...incomingLinks];
   const { merged } = mergeComponents(app.state.components, f.components);
   // The rack's component definitions may change heights in your other racks.
-  if (!await checkCandidate(merged, racks, fileName, 'Importing this rack would break your other racks:')) return;
+  if (!await checkCandidate(merged, racks, links, fileName, 'Importing this rack would break your other racks:')) return;
   update((s) => {
     s.components = merged;
     s.racks = racks;
+    s.links = links;
   });
   const verb = mode === 'replace' ? 'Replaced' : 'Added';
   toast(`${verb} rack "${incoming.name}" with ${plural(incoming.placements.length, 'placed component')}.`);
@@ -1385,6 +1869,7 @@ async function clearSession() {
   update((s) => {
     s.components = [];
     s.racks = [];
+    s.links = [];
   });
   toast('Session cleared.');
 }
@@ -1438,6 +1923,11 @@ function wireEvents() {
   });
   $('#placement-remove').addEventListener('click', removePlacement);
 
+  $('#pdu-form').addEventListener('submit', onPduSubmit);
+  $('#pdu-form').addEventListener('input', () => showFormError('#pdu-error', ''));
+  $('#pdu-delete').addEventListener('click', deletePdu);
+  $('#link-remove').addEventListener('click', removeLink);
+
   // Any [data-close] button closes the dialog it sits in.
   for (const button of document.querySelectorAll('dialog [data-close]')) {
     button.addEventListener('click', () => button.closest('dialog').close());
@@ -1449,6 +1939,8 @@ function wireEvents() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (cancelDrag()) {
+      e.preventDefault();
+    } else if (!document.querySelector('dialog[open]') && cancelLinking()) {
       e.preventDefault();
     } else if (!$('#export-menu').hidden) {
       closeExportMenu();
@@ -1463,10 +1955,15 @@ function wireEvents() {
   document.addEventListener('contextmenu', (e) => {
     if (drag) e.preventDefault();
   });
+  // Cables follow their ports, which move when the canvas resizes (rack bays
+  // scale with it) or once web fonts settle.
+  new ResizeObserver(() => drawCables()).observe($('#canvas'));
+  document.fonts?.ready.then(() => drawCables());
 }
 
 async function init() {
   app.state = loadState();
+  app.view = loadView();
   wireEvents();
   render(); // draw from local state right away; presets fill in when meta arrives
 
