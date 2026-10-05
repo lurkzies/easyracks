@@ -12,9 +12,10 @@ This is a prototype: working state is kept in the browser, and a Go backend serv
 - **Drag and drop**: drag a placed component to move it, within its rack or into another one; a preview shows where it will land and turns red if it won't fit. Escape cancels a drag, and the canvas scrolls when you drag near its edge. On touch screens, press and hold to pick something up.
 - **Placement editing**: click a placed component to label it (e.g. a hostname), move it to another rack or U, or remove it. Overlaps and components that don't fit are refused with a reason.
 - **Rear view**: switch between **Front** and **Rear** in the bar above the racks. The rear view shows every NIC as its own port, the rack's side-mounted PDUs, and the network cables between ports. Placing and dragging work the same in both views.
-- **Network links**: in the rear view, click a free port, then the port at the other end, to link them (in the same rack or across racks; Escape cancels). Each port takes one cable. Click a linked port to see or remove its link. Cables can be hidden with **Show cables**. Removing a component removes its links, and a component's NICs can't be reduced below a linked port.
+- **Network links**: in the rear view, click a free port, then the port at the other end, to link them (in the same rack or across racks; Escape cancels). Each port takes one cable. Click a linked port to see or remove its link. Cables can be hidden with **Network cables**. Removing a component removes its links, and a component's NICs can't be reduced below a linked port.
 - **PDUs**: vertical (0U) power strips on the left or right side of a rack, as seen from the rear, up to 3 per side. Each has an optional label, an optional custom color, and a number of C13 and C19 outlets (up to 64 of each). A PDU runs the full height of its rack with its outlets spread evenly down it, wrapping into extra columns when they don't fit in one. In the rear view, use the **+** beside a rack to add one, or click a PDU to edit or delete it. The rack's header compares its PSUs with its outlets of each type and says how many are short.
-- **Outlet layout**: drag an outlet to another spot on its PDU (Escape cancels), or focus it and use the up and down arrow keys. Changing a PDU's outlet counts keeps the custom order, adding or removing outlets at the bottom; the PDU dialog can reset it to the default (C19s first).
+- **Power cords**: in the rear view every PSU is shown, and can be plugged into a PDU outlet of its own type (a C13 PSU into a C13 outlet, a C19 PSU into a C19 outlet). Click a PSU and then an outlet, or an outlet and then a PSU; the PSUs or outlets that would fit are picked out, and Escape cancels. A PDU can power units in other racks. Each PSU and outlet takes one cord. Cords are drawn in their PDU's color, and can be hidden with **Power cords**. Click a plugged-in PSU or outlet to see or unplug its cord. Removing a unit or PDU unplugs its cords, and a component's PSUs can't be reduced below one that's plugged in.
+- **Outlet layout**: drag an outlet to another spot on its PDU (Escape cancels), or focus it and use the up and down arrow keys. Cords move with their outlets. Changing a PDU's outlet counts keeps the custom order, adding or removing outlets at the bottom; the PDU dialog can reset it to the default (C19s first).
 - **Import/export**: export the component list, any single rack, or the whole session as JSON. Imports are validated by the server before anything changes.
 - **Autosave**: work is saved in the browser (localStorage) and survives a reload.
 
@@ -88,6 +89,9 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
   ],
   "links": [
     { "id": "l_01", "a": { "placementId": "p_01", "port": 1 }, "b": { "placementId": "p_02", "port": 1 } }
+  ],
+  "powerLinks": [
+    { "id": "w_01", "psu": { "placementId": "p_01", "kind": "c13", "index": 1 }, "outlet": { "pduId": "d_01", "index": 5 } }
   ]
 }
 ```
@@ -99,15 +103,16 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 - A **rack** file holds one rack under `rack`, plus the definitions of every component it uses, so it can be imported on its own.
 - **PDUs** are listed per rack under `pdus`. `side` is `left` or `right`, as seen from the rear; within a side they're listed from the rack outward. Each needs at least one outlet. `color` is optional (the default PDU color otherwise). `outlets` is an optional top-to-bottom order of `c13` and `c19` that must list exactly the PDU's outlets; without it, the C19s come first.
 - **Links** join two NICs, each given as a placement and a port numbered from 1 to its component's NIC count. A port can be in only one link. A session's links can span racks; a rack file holds only the links with both ends in that rack.
-- Rack, placement, PDU and link IDs are unique across a file.
+- **Power links** (`powerLinks`) are power cords. A PSU is given by its placement, its type (`c13` or `c19`) and its number among that component's PSUs of that type, from 1; an outlet by its PDU and its position from the top, from 1. The outlet must be of the PSU's type, and each PSU and outlet takes one cord. A session's cords can span racks; a rack file holds only those whose PSU and PDU are both in that rack.
+- Rack, placement, PDU, link and power link IDs are unique across a file.
 - Categories: `server`, `switch`, `router`, `pdu`, `patch-panel`, `other`.
-- Older files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import; version 2 files have no PDUs or links.
+- Older files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import; version 2 files have no PDUs, links or power cords.
 
 What importing does:
 
 - **Session**: replaces everything (after asking, if you have work).
 - **Components**: merges into your library by ID; imported versions win. It's refused if it would break any of your racks.
-- **Rack**: adds the rack, its components, PDUs and links to your session. If a rack with the same name already exists, you're asked whether to replace that rack or add the import as a new one (named e.g. "Rack A (2)"). It's refused if its component definitions would break your other racks.
+- **Rack**: adds the rack, its components, PDUs, links and power cords to your session. If a rack with the same name already exists, you're asked whether to replace that rack or add the import as a new one (named e.g. "Rack A (2)"). It's refused if its component definitions would break your other racks.
 - A component with a built-in preset's ID always uses the built-in definition. If the preset doesn't exist in this build, the component is imported as an ordinary one.
 
 ## API

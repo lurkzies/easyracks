@@ -12,12 +12,12 @@ const app = {
   meta: { version: FORMAT_VERSION, limits: {}, categories: [], presets: [] }, // from GET /api/meta
   metaLoaded: false,
   state: emptyState(),
-  // How racks are drawn ('front' or 'rear') and whether cables show in the rear view.
-  view: { side: 'front', cables: true },
+  // How racks are drawn ('front' or 'rear') and which cables show in the rear view.
+  view: { side: 'front', cables: true, power: true },
 };
 
 function emptyState() {
-  return { version: FORMAT_VERSION, components: [], racks: [], links: [] };
+  return { version: FORMAT_VERSION, components: [], racks: [], links: [], powerLinks: [] };
 }
 
 // ---- Persistence ----
@@ -33,6 +33,7 @@ function loadState() {
         components: Array.isArray(saved.components) ? saved.components : [],
         racks: racks.map(sanitizeRack).filter(Boolean),
         links: Array.isArray(saved.links) ? saved.links : [],
+        powerLinks: Array.isArray(saved.powerLinks) ? saved.powerLinks : [],
       };
     }
   } catch {
@@ -61,15 +62,15 @@ function saveState() {
 function loadView() {
   try {
     const saved = JSON.parse(localStorage.getItem(VIEW_KEY));
-    return { side: saved?.side === 'rear' ? 'rear' : 'front', cables: saved?.cables !== false };
+    return { side: saved?.side === 'rear' ? 'rear' : 'front', cables: saved?.cables !== false, power: saved?.power !== false };
   } catch {
-    return { side: 'front', cables: true };
+    return { side: 'front', cables: true, power: true };
   }
 }
 
 function setView(change) {
   Object.assign(app.view, change);
-  if (app.view.side !== 'rear') linking = null;
+  if (app.view.side !== 'rear') linking = powering = null;
   try {
     localStorage.setItem(VIEW_KEY, JSON.stringify(app.view));
   } catch {
@@ -78,8 +79,8 @@ function setView(change) {
   render();
 }
 
-// update applies a change to the state, drops links whose ports no longer
-// exist, saves it, and re-renders.
+// update applies a change to the state, drops links and power cords whose
+// ends no longer exist, saves it, and re-renders.
 function update(change) {
   change(app.state);
   pruneLinks(app.state);
@@ -229,6 +230,8 @@ function indexLinks() {
     linkByEnd.set(endKey(l.a), l);
     linkByEnd.set(endKey(l.b), l);
   }
+  cordByPsu = new Map(app.state.powerLinks.map((w) => [psuKey(w.psu), w]));
+  cordByOutlet = new Map(app.state.powerLinks.map((w) => [outletKey(w.outlet), w]));
 }
 
 // endName describes a NIC, e.g. "web-01 (Dell R750) NIC 2", naming the rack when there's more than one.
@@ -258,6 +261,115 @@ function linksAmong(links, racks) {
 function pruneLinks(s) {
   s.links = linksAmong(s.links, s.racks);
   if (linking && !linksAmong([{ a: linking, b: linking }], s.racks).length) linking = null;
+  s.powerLinks = cordsAmong(s.powerLinks, s.racks);
+  if (powering) {
+    const { placements, pdus } = rackContents(s.racks);
+    const ok = powering.psu ? psuExists(powering.psu, placements) : outletKindIn(powering.outlet, pdus);
+    if (!ok) powering = null;
+  }
+}
+
+// ---- Power cords ----
+// A power cord joins a PSU to a PDU outlet of the same type:
+// { id, psu: { placementId, kind: 'c13' | 'c19', index }, outlet: { pduId, index } },
+// numbered from 1. An outlet is named by its position from the top, so when
+// outlets are rearranged their cords are renumbered to follow them.
+
+let powering = null; // { psu } or { outlet }: the first end picked while plugging in, or null
+let cordByPsu = new Map(); // psuKey -> cord, rebuilt on every render
+let cordByOutlet = new Map(); // outletKey -> cord
+
+const psuKey = (r) => `${r.placementId}#${r.kind}#${r.index}`;
+const outletKey = (r) => `${r.pduId}#${r.index}`;
+const cordAtPsu = (r) => cordByPsu.get(psuKey(r));
+const cordAtOutlet = (r) => cordByOutlet.get(outletKey(r));
+const cordsOf = (ids) => app.state.powerLinks.filter((w) => ids.has(w.psu.placementId) || ids.has(w.outlet.pduId));
+const DEFAULT_CORD_COLOR = '#cbd5e1';
+const cordColor = (w) => locatePdu(w.outlet.pduId)?.d.color ?? DEFAULT_CORD_COLOR;
+
+function locatePdu(id) {
+  for (const rack of app.state.racks) {
+    const d = rack.pdus.find((x) => x.id === id);
+    if (d) return { rack, d };
+  }
+  return null;
+}
+
+const outletKind = (r) => outletKindIn(r, rackContents(app.state.racks).pdus);
+
+function rackContents(racks) {
+  return {
+    placements: new Map(racks.flatMap((r) => r.placements).map((p) => [p.id, p])),
+    pdus: new Map(racks.flatMap((r) => r.pdus).map((d) => [d.id, d])),
+  };
+}
+
+// psuExists says whether a PSU is still there. As with NICs, a placement whose
+// component isn't known keeps its cords.
+function psuExists(r, placements) {
+  const p = placements.get(r?.placementId);
+  if (!p || !Number.isInteger(r.index) || r.index < 1) return false;
+  const c = findComponent(p.componentId);
+  return !c || r.index <= (r.kind === 'c19' ? c19Psus(c) : r.kind === 'c13' ? c.psus : 0);
+}
+
+// outletKindIn returns an outlet's type, or undefined if it isn't there.
+function outletKindIn(r, pdus) {
+  const d = pdus.get(r?.pduId);
+  return d && Number.isInteger(r.index) && r.index >= 1 ? pduOutlets(d)[r.index - 1] : undefined;
+}
+
+// cordsAmong keeps the cords whose PSU and outlet exist in racks and match.
+function cordsAmong(cords, racks) {
+  const { placements, pdus } = rackContents(racks);
+  return cords.filter((w) => psuExists(w.psu, placements) && outletKindIn(w.outlet, pdus) === w.psu.kind);
+}
+
+// psuName describes a PSU, e.g. "web-01 (Dell R750) C13 PSU 2".
+function psuName(r) {
+  const found = locatePlacement(r.placementId);
+  const psu = `${r.kind.toUpperCase()} PSU ${r.index}`;
+  if (!found) return psu;
+  const inRack = app.state.racks.length > 1 ? ` in ${found.rack.name}` : '';
+  return `${placementName(found.p)} ${psu}${inRack}`;
+}
+
+// outletName describes an outlet, e.g. "Left PDU 1 outlet 3 (C13)".
+function outletName(r) {
+  const found = locatePdu(r.pduId);
+  if (!found) return `outlet ${r.index}`;
+  const inRack = app.state.racks.length > 1 ? ` in ${found.rack.name}` : '';
+  return `${pduName(found.rack, found.d)} outlet ${r.index} (${outletKind(r)?.toUpperCase()})${inRack}`;
+}
+
+// matchOutlets maps each position in from (an outlet order) to the position
+// of the same outlet in to, pairing the nth outlet of each type: -1 if gone.
+function matchOutlets(from, to) {
+  const slots = { c13: [], c19: [] };
+  to.forEach((k, j) => slots[k].push(j));
+  const seen = { c13: 0, c19: 0 };
+  return from.map((k) => slots[k][seen[k]++] ?? -1);
+}
+
+// renumberCords moves the cords on a PDU to follow its outlets: moved[i] is
+// the new position of the outlet at position i (from 0), or -1 if it's gone.
+function renumberCords(s, pduId, moved) {
+  s.powerLinks = s.powerLinks.flatMap((w) => {
+    if (w.outlet.pduId !== pduId) return [w];
+    const j = moved[w.outlet.index - 1] ?? -1;
+    return j >= 0 ? [{ ...w, outlet: { pduId, index: j + 1 } }] : [];
+  });
+}
+
+// hoverLink highlights a link or cord, its ends and its cable while a port is hovered or focused.
+function hoverLink(id) {
+  if (!id) return {};
+  return {
+    onpointerenter: () => highlightLink(id, true),
+    onpointerleave: () => highlightLink(id, false),
+    onfocus: () => highlightLink(id, true),
+    onblur: () => highlightLink(id, false),
+  };
 }
 
 // Cable colors are picked from the link ID, so a cable keeps its color as others come and go.
@@ -330,9 +442,11 @@ function uniqueRackName(name) {
 }
 
 // copyRack gives a rack (and every placement and PDU in it) fresh IDs. Of
-// links, it copies those with both ends in the rack, onto the new IDs.
-function copyRack(rack, name = rack.name, links = []) {
+// links and power cords, it copies those with both ends in the rack, onto the
+// new IDs.
+function copyRack(rack, name = rack.name, links = [], cords = []) {
   const ids = new Map(rack.placements.map((p) => [p.id, newId('p')]));
+  const pduIds = new Map((rack.pdus ?? []).map((d) => [d.id, newId('d')]));
   const remap = (e) => ({ placementId: ids.get(e.placementId), port: e.port });
   return {
     rack: {
@@ -340,11 +454,18 @@ function copyRack(rack, name = rack.name, links = []) {
       name,
       heightU: rack.heightU,
       placements: rack.placements.map((p) => ({ ...p, id: ids.get(p.id) })),
-      pdus: (rack.pdus ?? []).map((d) => ({ ...d, id: newId('d') })),
+      pdus: (rack.pdus ?? []).map((d) => ({ ...d, id: pduIds.get(d.id) })),
     },
     links: links
       .filter((l) => ids.has(l.a.placementId) && ids.has(l.b.placementId))
       .map((l) => ({ id: newId('l'), a: remap(l.a), b: remap(l.b) })),
+    powerLinks: cords
+      .filter((w) => ids.has(w.psu.placementId) && pduIds.has(w.outlet.pduId))
+      .map((w) => ({
+        id: newId('w'),
+        psu: { ...w.psu, placementId: ids.get(w.psu.placementId) },
+        outlet: { ...w.outlet, pduId: pduIds.get(w.outlet.pduId) },
+      })),
   };
 }
 
@@ -514,6 +635,9 @@ function renderCanvas() {
   $('#canvas-empty').hidden = racks.length > 0;
   $('#rack-view').classList.toggle('rear', isRear());
   $('#rack-view').classList.toggle('linking', Boolean(linking));
+  // While plugging in, the PSUs or outlets that would fit are picked out.
+  const kind = powering && (powering.psu?.kind ?? outletKind(powering.outlet));
+  $('#rack-view').dataset.pick = powering ? `${powering.psu ? 'outlet' : 'psu'}-${kind}` : '';
   $('#rack-view').replaceChildren(...(racks.length ? [
     canvasBar(),
     el('div', { class: 'rack-row' }, racks.map(rackView), addRackTile()),
@@ -523,7 +647,7 @@ function renderCanvas() {
 // canvasBar holds the front/rear switch, the legend and, with several racks,
 // totals across them. While a link is being made, it says what to do next.
 function canvasBar() {
-  const { racks, links } = app.state;
+  const { racks, links, powerLinks } = app.state;
   const rear = isRear();
   let totals = null;
   if (racks.length > 1) {
@@ -548,9 +672,10 @@ function canvasBar() {
     el('span', { class: 'seg', role: 'group', 'aria-label': 'Rack view' }, viewButton('front', 'Front'), viewButton('rear', 'Rear')),
     totals,
     rear && links.length > 0 && el('span', {}, plural(links.length, 'link')),
-    linking
+    rear && powerLinks.length > 0 && el('span', {}, plural(powerLinks.length, 'power cord')),
+    pickingStatus()
       ? el('span', { class: 'link-status', role: 'status' },
-        `Linking ${endName(linking)}: pick the other port.`,
+        pickingStatus(),
         el('button', { type: 'button', class: 'link-cancel', onclick: cancelLinking }, 'Cancel'))
       : el('span', { class: 'rack-legend', 'aria-hidden': 'true' },
         el('span', {}, el('i', { class: 'nic' }), 'NIC'),
@@ -562,8 +687,19 @@ function canvasBar() {
       ),
     rear && links.length > 0 && el('label', { class: 'cable-toggle' },
       el('input', { type: 'checkbox', checked: app.view.cables, onchange: (e) => setView({ cables: e.target.checked }) }),
-      'Show cables'),
+      'Network cables'),
+    rear && powerLinks.length > 0 && el('label', { class: 'cable-toggle' },
+      el('input', { type: 'checkbox', checked: app.view.power, onchange: (e) => setView({ power: e.target.checked }) }),
+      'Power cords'),
   );
+}
+
+// pickingStatus says what to click next while a link or power cord is being made, or ''.
+function pickingStatus() {
+  if (linking) return `Linking ${endName(linking)}: pick the other port.`;
+  if (powering?.psu) return `Plugging in ${psuName(powering.psu)}: pick a ${powering.psu.kind.toUpperCase()} outlet.`;
+  if (powering?.outlet) return `Plugging into ${outletName(powering.outlet)}: pick a ${outletKind(powering.outlet).toUpperCase()} PSU.`;
+  return '';
 }
 
 function rackView(rack, index, racks) {
@@ -685,10 +821,10 @@ function rearUnit(rack, p, rowOf) {
     'aria-label': `${placementName(p)}, ${rack.name} ${at}, rear`,
     style: { ...unitColors(c), gridColumn: '3', gridRow: `${rowOf(top)} / span ${top - p.startU + 1}` },
     onclick: (e) => {
-      if (!e.target.closest('.port, .unit-label')) openPlacementDialog(p.id);
+      if (!e.target.closest('.port, .psu-port, .unit-label')) openPlacementDialog(p.id);
     },
     onpointerdown: (e) => {
-      if (!e.target.closest('.port')) beginPress(e, { componentId: p.componentId, placementId: p.id, rackId: rack.id });
+      if (!e.target.closest('.port, .psu-port')) beginPress(e, { componentId: p.componentId, placementId: p.id, rackId: rack.id });
     },
   },
     el('div', { class: 'unit-face' },
@@ -704,7 +840,7 @@ function rearUnit(rack, p, rowOf) {
       ),
       el('div', { class: 'unit-ports' },
         nicPorts(p, c),
-        psuIcons(c, Math.min(2 * c.heightU, 4)),
+        psuPorts(p, c),
       ),
     ),
   );
@@ -735,10 +871,36 @@ function portButton(p, port) {
     'aria-label': label,
     title: label,
     onclick: () => onPortClick(end),
-    onpointerenter: link ? () => highlightLink(link.id, true) : null,
-    onpointerleave: link ? () => highlightLink(link.id, false) : null,
-    onfocus: link ? () => highlightLink(link.id, true) : null,
-    onblur: link ? () => highlightLink(link.id, false) : null,
+    ...hoverLink(link?.id),
+  });
+}
+
+// psuPorts lays out every PSU, C13s then C19s, down each column then across,
+// up to two rows per U. Each can be plugged into a PDU outlet.
+function psuPorts(p, c) {
+  const kinds = psuKinds(c);
+  if (!kinds.length) return null;
+  const rows = Math.min(2 * c.heightU, kinds.length);
+  const n = { c13: 0, c19: 0 };
+  return el('div', { class: 'psu-ports', style: { gridTemplateRows: `repeat(${rows}, var(--psu-h))` } },
+    kinds.map((kind) => psuButton(p, { placementId: p.id, kind, index: ++n[kind] })));
+}
+
+function psuButton(p, ref) {
+  const cord = cordAtPsu(ref);
+  const selected = powering?.psu && psuKey(powering.psu) === psuKey(ref);
+  const state = cord ? `plugged into ${outletName(cord.outlet)}` : selected ? 'selected, pick an outlet' : 'unplugged';
+  const label = `${placementName(p)} ${ref.kind.toUpperCase()} PSU ${ref.index}, ${state}`;
+  return el('button', {
+    type: 'button',
+    class: `psu psu-port ${ref.kind}${cord ? ' linked' : ''}${selected ? ' selected' : ''}`,
+    'data-psu': psuKey(ref),
+    'data-link-id': cord?.id,
+    style: cord ? { '--cable': cordColor(cord) } : null,
+    'aria-label': label,
+    title: label,
+    onclick: () => onPsuClick(ref),
+    ...hoverLink(cord?.id),
   });
 }
 
@@ -788,18 +950,31 @@ function pduStrip(rack, d) {
       onclick: edit,
     }, name),
     el('div', { class: 'outlets', style: { gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` } },
-      order.map((kind, i) => el('button', {
-        type: 'button',
-        class: `outlet ${kind}`,
-        'data-kind': kind,
-        title: `${kind.toUpperCase()} outlet ${i + 1} of ${order.length}\nDrag to move it`,
-        'aria-label': `${name}, outlet ${i + 1} of ${order.length}, ${kind.toUpperCase()}. `
-          + 'Arrow keys move it; Enter edits the PDU.',
-        onclick: edit,
-        onpointerdown: (e) => beginOutletDrag(e, rack.id, d.id),
-        onkeydown: (e) => onOutletKey(e, rack.id, d.id, i),
-      }))),
+      order.map((kind, i) => outletButton(rack, d, name, kind, i, order.length))),
   );
+}
+
+function outletButton(rack, d, name, kind, i, count) {
+  const ref = { pduId: d.id, index: i + 1 };
+  const cord = cordAtOutlet(ref);
+  const selected = powering?.outlet && outletKey(powering.outlet) === outletKey(ref);
+  const state = cord ? `powering ${psuName(cord.psu)}` : selected ? 'selected, pick a PSU' : 'free';
+  const what = `${kind.toUpperCase()} outlet ${i + 1} of ${count}, ${state}`;
+  return el('button', {
+    type: 'button',
+    class: `outlet ${kind}${cord ? ' linked' : ''}${selected ? ' selected' : ''}`,
+    'data-kind': kind,
+    'data-index': String(i),
+    'data-outlet': outletKey(ref),
+    'data-link-id': cord?.id,
+    style: cord ? { '--cable': cordColor(cord) } : null,
+    title: `${what}\nClick to plug in a PSU · drag to move`,
+    'aria-label': `${name}, ${what}. Enter plugs in a PSU; arrow keys move it.`,
+    onclick: () => onOutletClick(ref),
+    onpointerdown: (e) => beginOutletDrag(e, rack.id, d.id),
+    onkeydown: (e) => onOutletKey(e, rack.id, d.id, i),
+    ...hoverLink(cord?.id),
+  });
 }
 
 // ---- Cables ----
@@ -816,32 +991,36 @@ function svgEl(tag, attrs = {}, ...children) {
 function drawCables() {
   const row = document.querySelector('#rack-view .rack-row');
   row?.querySelector('.cables')?.remove();
-  if (!row || !isRear() || !app.view.cables || !app.state.links.length) return;
+  if (!row || !isRear()) return;
+  const links = app.view.cables ? app.state.links : [];
+  const cords = app.view.power ? app.state.powerLinks : [];
+  if (!links.length && !cords.length) return;
   const origin = row.getBoundingClientRect();
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
-  // A port is clipped when a unit has more NICs than fit; pin its cable to the unit's edge.
-  const pointOf = (e) => {
-    const port = row.querySelector(`.port[data-end="${CSS.escape(endKey(e))}"]`);
+  // A port is clipped when it doesn't fit its unit or PDU; pin its cable to the edge.
+  const pointOf = (selector) => {
+    const port = row.querySelector(selector);
     if (!port) return null;
     const box = port.getBoundingClientRect();
-    const unit = port.closest('.unit').getBoundingClientRect();
+    const frame = port.closest('.unit, .pdu').getBoundingClientRect();
     return {
-      x: clamp(box.left + box.width / 2, unit.left, unit.right) - origin.left,
-      y: clamp(box.top + box.height / 2, unit.top, unit.bottom) - origin.top,
+      x: clamp(box.left + box.width / 2, frame.left, frame.right) - origin.left,
+      y: clamp(box.top + box.height / 2, frame.top, frame.bottom) - origin.top,
     };
   };
   const svg = svgEl('svg', { class: 'cables', 'aria-hidden': 'true' });
-  for (const l of app.state.links) {
-    const a = pointOf(l.a);
-    const b = pointOf(l.b);
-    if (!a || !b) continue;
+  const cable = (id, a, b, color, kind) => {
+    if (!a || !b) return;
     const sag = Math.min(90, 14 + Math.hypot(b.x - a.x, b.y - a.y) * 0.18);
     const d = `M${a.x},${a.y} C${a.x},${a.y + sag} ${b.x},${b.y + sag} ${b.x},${b.y}`;
-    svg.append(svgEl('g', { class: 'cable', 'data-link-id': l.id, style: `--cable: ${cableColor(l.id)}` },
+    svg.append(svgEl('g', { class: `cable ${kind}`, 'data-link-id': id, style: `--cable: ${color}` },
       svgEl('path', { class: 'cable-casing', d }),
       svgEl('path', { class: 'cable-wire', d }),
     ));
-  }
+  };
+  const at = (attr, key) => pointOf(`[${attr}="${CSS.escape(key)}"]`);
+  for (const l of links) cable(l.id, at('data-end', endKey(l.a)), at('data-end', endKey(l.b)), cableColor(l.id), 'network');
+  for (const w of cords) cable(w.id, at('data-psu', psuKey(w.psu)), at('data-outlet', outletKey(w.outlet)), cordColor(w), 'power');
   row.append(svg);
 }
 
@@ -1063,8 +1242,9 @@ async function deleteRack() {
   const rack = rackById(editingRackId);
   const n = rack.placements.length;
   const links = linksOf(new Set(rack.placements.map((p) => p.id))).length;
+  const cords = cordsOf(new Set([...rack.placements, ...rack.pdus].map((x) => x.id))).length;
   const contents = [n && plural(n, 'placed component'), rack.pdus.length && plural(rack.pdus.length, 'PDU'),
-    links && plural(links, 'network link')].filter(Boolean);
+    links && plural(links, 'network link'), cords && plural(cords, 'power cord')].filter(Boolean);
   const ok = await confirmDialog({
     title: `Delete "${rack.name}"?`,
     message: contents.length
@@ -1085,10 +1265,12 @@ function duplicateRack(id) {
   if (atRackLimit()) return;
   const i = app.state.racks.findIndex((r) => r.id === id);
   const source = app.state.racks[i];
-  const { rack: copy, links } = copyRack(source, uniqueRackName(`${source.name} (copy)`), app.state.links);
+  const { rack: copy, links, powerLinks } = copyRack(
+    source, uniqueRackName(`${source.name} (copy)`), app.state.links, app.state.powerLinks);
   update((s) => {
     s.racks.splice(i + 1, 0, copy);
     s.links.push(...links);
+    s.powerLinks.push(...powerLinks);
   });
   toast(`Duplicated ${source.name} as ${copy.name}.`);
   scrollRackIntoView(copy.id);
@@ -1182,6 +1364,13 @@ function componentFormError(c) {
       .filter((e) => e.port > c.nics && locatePlacement(e.placementId)?.p.componentId === id)
       .sort((x, y) => y.port - x.port)[0];
     if (cut) return `${endName(cut)} is linked. Remove its link before cutting NICs to ${c.nics}.`;
+    const count = { c13: c.psus, c19: c.psusC19 };
+    const unplug = app.state.powerLinks.map((w) => w.psu)
+      .filter((r) => r.index > count[r.kind] && locatePlacement(r.placementId)?.p.componentId === id)
+      .sort((x, y) => y.index - x.index)[0];
+    if (unplug) {
+      return `${psuName(unplug)} is plugged in. Unplug it before cutting ${unplug.kind.toUpperCase()} PSUs to ${count[unplug.kind]}.`;
+    }
   }
   return '';
 }
@@ -1228,7 +1417,7 @@ async function deleteComponent(id) {
     title: `Delete "${c.name}"?`,
     message: n
       ? `It's placed ${times}${rackCount > 1 ? ` across ${rackCount} racks` : ''}. `
-        + `Deleting it also removes ${n === 1 ? 'that placement' : 'those placements'} and their network links.`
+        + `Deleting it also removes ${n === 1 ? 'that placement' : 'those placements'}, with their links and power cords.`
       : 'It will be removed from your library.',
     confirmLabel: 'Delete',
     danger: true,
@@ -1330,7 +1519,12 @@ function openPlacementDialog(id) {
   const c = componentOf(p);
   const linked = linksOf(new Set([id])).reduce((n, l) => n + (l.a.placementId === id) + (l.b.placementId === id), 0);
   $('#placement-title').textContent = c.name;
-  $('#placement-sub').textContent = linked ? `${specLine(c)} · ${linked} of ${c.nics} NICs linked` : specLine(c);
+  const plugged = cordsOf(new Set([id])).length;
+  $('#placement-sub').textContent = [
+    specLine(c),
+    linked && `${linked} of ${c.nics} NICs linked`,
+    plugged && `${plugged} of ${psuKinds(c).length} PSUs plugged in`,
+  ].filter(Boolean).join(' · ');
   $('#placement-label').value = p.label ?? '';
   $('#placement-rack').replaceChildren(...app.state.racks.map((r) => el('option', { value: r.id }, r.name)));
   $('#placement-rack').value = rack.id;
@@ -1371,11 +1565,13 @@ function onPlacementSubmit(e) {
 function removePlacement() {
   const { rack, p } = locatePlacement(placementId);
   const links = linksOf(new Set([p.id])).length;
+  const cords = cordsOf(new Set([p.id])).length;
   update(() => {
     rack.placements = rack.placements.filter((x) => x !== p);
   });
   $('#placement-dialog').close();
-  toast(`Removed ${placementName(p)} from ${rack.name}${links ? ` and its ${plural(links, 'link')}` : ''}.`);
+  const also = [links && plural(links, 'link'), cords && plural(cords, 'power cord')].filter(Boolean).join(' and ');
+  toast(`Removed ${placementName(p)} from ${rack.name}${also ? ` with its ${also}` : ''}.`);
 }
 
 // ---- Linking (rear view) ----
@@ -1388,6 +1584,7 @@ function onPortClick(end) {
     if (link) openLinkDialog(link.id);
     else {
       linking = end;
+      powering = null;
       render();
     }
   } else if (sameEnd(linking, end)) {
@@ -1408,37 +1605,120 @@ function onPortClick(end) {
   document.querySelector(`#rack-view .port[data-end="${CSS.escape(endKey(end))}"]`)?.focus();
 }
 
+// ---- Plugging in (rear view) ----
+// Click a PSU and then an outlet of the same type, or the other way round, to
+// connect them with a power cord. Clicking a plugged-in PSU or outlet shows its cord.
+
+function onPsuClick(ref) {
+  const cord = cordAtPsu(ref);
+  if (powering?.outlet) {
+    if (cord) {
+      toast(`${psuName(ref)} is already plugged into ${outletName(cord.outlet)}.`, 'error');
+      return;
+    }
+    plugIn(ref, powering.outlet);
+  } else if (powering?.psu && psuKey(powering.psu) === psuKey(ref)) {
+    cancelLinking();
+  } else if (cord) {
+    openCordDialog(cord.id);
+  } else {
+    powering = { psu: ref };
+    linking = null;
+    render();
+  }
+  document.querySelector(`#rack-view [data-psu="${CSS.escape(psuKey(ref))}"]`)?.focus();
+}
+
+function onOutletClick(ref) {
+  const cord = cordAtOutlet(ref);
+  if (powering?.psu) {
+    if (cord) {
+      toast(`${outletName(ref)} is already powering ${psuName(cord.psu)}.`, 'error');
+      return;
+    }
+    plugIn(powering.psu, ref);
+  } else if (powering?.outlet && outletKey(powering.outlet) === outletKey(ref)) {
+    cancelLinking();
+  } else if (cord) {
+    openCordDialog(cord.id);
+  } else {
+    powering = { outlet: ref };
+    linking = null;
+    render();
+  }
+  document.querySelector(`#rack-view [data-outlet="${CSS.escape(outletKey(ref))}"]`)?.focus();
+}
+
+function plugIn(psu, outlet) {
+  const kind = outletKind(outlet);
+  if (kind !== psu.kind) {
+    toast(`${psuName(psu)} needs a ${psu.kind.toUpperCase()} outlet, and ${outletName(outlet)} isn't one.`, 'error');
+    return;
+  }
+  powering = null;
+  update((s) => {
+    s.powerLinks.push({ id: newId('w'), psu, outlet });
+  });
+  toast(`Plugged ${psuName(psu)} into ${outletName(outlet)}.`);
+}
+
+// cancelLinking stops making a link or power cord.
 function cancelLinking() {
-  if (!linking) return false;
-  linking = null;
+  if (!linking && !powering) return false;
+  linking = powering = null;
   render();
   return true;
 }
 
-let shownLinkId = null;
+// The link dialog shows a network link or a power cord: its two ends, and a
+// button to remove it.
+let removeShownLink = null;
 
-function openLinkDialog(id) {
-  shownLinkId = id;
-  const link = app.state.links.find((l) => l.id === id);
-  const describe = (e) => {
-    const { rack, p } = locatePlacement(e.placementId);
-    return el('li', {},
-      el('span', { class: 'link-end-name' }, `${placementName(p)} · NIC ${e.port}`),
-      el('span', { class: 'link-end-where' }, `${rack.name}, ${uRange(p.startU, topOf(p))}`));
-  };
-  $('#link-ends').replaceChildren(describe(link.a), describe(link.b));
-  $('#link-ends').style.setProperty('--cable', cableColor(id));
+function showLinkDialog(title, color, ends, remove) {
+  $('#link-title').textContent = title;
+  $('#link-ends').replaceChildren(...ends.map(([name, place]) => el('li', {},
+    el('span', { class: 'link-end-name' }, name),
+    el('span', { class: 'link-end-where' }, place))));
+  $('#link-ends').style.setProperty('--cable', color);
+  $('#link-remove').textContent = title === 'Power cord' ? 'Unplug' : 'Remove link';
+  removeShownLink = remove;
   $('#link-dialog').showModal();
 }
 
-function removeLink() {
-  const link = app.state.links.find((l) => l.id === shownLinkId);
-  $('#link-dialog').close();
-  if (!link) return;
-  update((s) => {
-    s.links = s.links.filter((l) => l !== link);
+function openLinkDialog(id) {
+  const link = app.state.links.find((l) => l.id === id);
+  const describe = (e) => {
+    const { rack, p } = locatePlacement(e.placementId);
+    return [`${placementName(p)} · NIC ${e.port}`, `${rack.name}, ${uRange(p.startU, topOf(p))}`];
+  };
+  showLinkDialog('Network link', cableColor(id), [describe(link.a), describe(link.b)], () => {
+    update((s) => {
+      s.links = s.links.filter((l) => l.id !== id);
+    });
+    toast(`Removed the link between ${endName(link.a)} and ${endName(link.b)}.`);
   });
-  toast(`Removed the link between ${endName(link.a)} and ${endName(link.b)}.`);
+}
+
+function openCordDialog(id) {
+  const cord = app.state.powerLinks.find((w) => w.id === id);
+  const { rack, p } = locatePlacement(cord.psu.placementId);
+  const { rack: pduRack, d } = locatePdu(cord.outlet.pduId);
+  const kind = cord.psu.kind.toUpperCase();
+  showLinkDialog('Power cord', cordColor(cord), [
+    [`${placementName(p)} · ${kind} PSU ${cord.psu.index}`, `${rack.name}, ${uRange(p.startU, topOf(p))}`],
+    [`${pduName(pduRack, d)} · outlet ${cord.outlet.index} (${kind})`, `${pduRack.name}, ${d.side} side`],
+  ], () => {
+    update((s) => {
+      s.powerLinks = s.powerLinks.filter((w) => w.id !== id);
+    });
+    toast(`Unplugged ${psuName(cord.psu)} from ${outletName(cord.outlet)}.`);
+  });
+}
+
+function removeLink() {
+  $('#link-dialog').close();
+  removeShownLink?.();
+  removeShownLink = null;
 }
 
 // ---- PDU dialog (add / edit / delete) ----
@@ -1503,18 +1783,20 @@ function onPduSubmit(e) {
 
   const existing = rack.pdus.find((x) => x.id === pduForm.pduId);
   const { label, ...rest } = data;
-  const custom = existing?.outlets && !pduForm.resetOrder;
+  const outlets = existing?.outlets && !pduForm.resetOrder && fitOutlets(pduOutlets(existing), data.c13, data.c19);
+  const custom = outlets && outlets.some((k, i) => k !== defaultOutlets(data.c13, data.c19)[i]);
   const fields = {
     ...rest,
     ...(label && { label }),
     ...(pduForm.color && { color: pduForm.color }),
-    ...(custom && { outlets: fitOutlets(pduOutlets(existing), data.c13, data.c19) }),
+    ...(custom && { outlets }),
   };
-  update(() => {
+  update((s) => {
     if (!existing) {
       rack.pdus.push({ id: newId('d'), ...fields });
       return;
     }
+    const before = pduOutlets(existing);
     delete existing.label;
     delete existing.color;
     delete existing.outlets;
@@ -1522,6 +1804,7 @@ function onPduSubmit(e) {
       // Moving sides: it goes on the outside of its new side.
       rack.pdus = [...rack.pdus.filter((x) => x !== existing), Object.assign(existing, fields)];
     } else Object.assign(existing, fields);
+    renumberCords(s, existing.id, matchOutlets(before, pduOutlets(existing)));
   });
   $('#pdu-dialog').close();
   const d = rack.pdus.find((x) => x.id === pduForm.pduId) ?? rack.pdus.at(-1);
@@ -1532,26 +1815,36 @@ function deletePdu() {
   const rack = rackById(pduForm.rackId);
   const d = rack.pdus.find((x) => x.id === pduForm.pduId);
   const name = pduName(rack, d);
+  const cords = cordsOf(new Set([d.id])).length;
   update(() => {
     rack.pdus = rack.pdus.filter((x) => x !== d);
   });
   $('#pdu-dialog').close();
-  toast(`Deleted ${name} from ${rack.name}.`);
+  toast(`Deleted ${name} from ${rack.name}${cords ? `, unplugging ${plural(cords, 'power cord')}` : ''}.`);
 }
 
 // ---- Rearranging PDU outlets ----
 // An outlet can be dragged to another spot on its PDU (the others shift to
-// make room), or moved one step at a time with the arrow keys.
+// make room), or moved one step at a time with the arrow keys. Power cords
+// move with their outlets.
 
 let outletDrag = null;
 
-function setOutlets(rackId, pduId, order) {
+// setOutlets rearranges a PDU's outlets: from lists, in the new order, the
+// old position of each outlet (from 0). It returns whether anything moved.
+function setOutlets(rackId, pduId, from) {
   const d = rackById(rackId).pdus.find((x) => x.id === pduId);
-  const same = order.every((k, i) => k === pduOutlets(d)[i]);
-  if (same) return false;
-  update(() => {
+  if (from.every((i, j) => i === j)) return false;
+  const old = pduOutlets(d);
+  const order = from.map((i) => old[i]);
+  const moved = [];
+  from.forEach((i, j) => {
+    moved[i] = j;
+  });
+  update((s) => {
     if (order.every((k, i) => k === defaultOutlets(d.c13, d.c19)[i])) delete d.outlets;
     else d.outlets = order;
+    renumberCords(s, pduId, moved);
   });
   return true;
 }
@@ -1563,11 +1856,12 @@ function onOutletKey(e, rackId, pduId, i) {
   const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
   if (!step) return;
   e.preventDefault();
-  const order = [...pduOutlets(rackById(rackId).pdus.find((x) => x.id === pduId))];
+  const count = pduOutlets(rackById(rackId).pdus.find((x) => x.id === pduId)).length;
   const j = i + step;
-  if (j < 0 || j >= order.length) return;
-  [order[i], order[j]] = [order[j], order[i]];
-  setOutlets(rackId, pduId, order);
+  if (j < 0 || j >= count) return;
+  const from = [...Array(count).keys()];
+  [from[i], from[j]] = [from[j], from[i]];
+  setOutlets(rackId, pduId, from);
   outletButtons(pduId)[j]?.focus();
 }
 
@@ -1617,15 +1911,15 @@ function onOutletDragEnd(e) {
   const od = outletDrag;
   if (e.pointerId !== od.pointerId) return;
   endOutletDrag();
-  if (!od.active) return; // a plain click: it opens the PDU dialog
+  if (!od.active) return; // a plain click: it plugs in a PSU
   suppressNextClick();
   if (e.type === 'pointercancel') {
     render();
     return;
   }
-  const order = [...od.grid.children].map((n) => n.dataset.kind);
+  const from = [...od.grid.children].map((n) => Number(n.dataset.index));
   const to = [...od.grid.children].indexOf(od.node);
-  if (setOutlets(od.rackId, od.pduId, order)) {
+  if (setOutlets(od.rackId, od.pduId, from)) {
     toast(`Moved ${od.node.dataset.kind.toUpperCase()} outlet ${od.from + 1} to position ${to + 1}.`);
   } else render();
 }
@@ -1885,7 +2179,9 @@ function autoScrollStep() {
 
 // ---- Import / export ----
 
-const sessionFile = (s) => ({ type: 'session', version: FORMAT_VERSION, components: s.components, racks: s.racks, links: s.links });
+const sessionFile = (s) => ({
+  type: 'session', version: FORMAT_VERSION, components: s.components, racks: s.racks, links: s.links, powerLinks: s.powerLinks,
+});
 
 async function postJSON(url, body) {
   return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
@@ -1962,8 +2258,8 @@ function mergeComponents(existing, incoming) {
 }
 
 // checkCandidate validates a would-be session on the server before it's applied.
-async function checkCandidate(components, racks, links, fileName, why) {
-  const check = await validateOnServer(JSON.stringify(sessionFile({ components, racks, links })));
+async function checkCandidate(components, racks, links, powerLinks, fileName, why) {
+  const check = await validateOnServer(JSON.stringify(sessionFile({ components, racks, links, powerLinks })));
   if (!check.ok) showErrors(`Can't import ${fileName}`, why, check.errors);
   return check.ok;
 }
@@ -1983,6 +2279,7 @@ async function importSession(f, fileName) {
     s.components = f.components;
     s.racks = racks;
     s.links = f.links ?? [];
+    s.powerLinks = f.powerLinks ?? [];
   });
   toast(`Imported session: ${plural(f.components.length, 'component')} and ${plural(racks.length, 'rack')}.`);
 }
@@ -1995,7 +2292,7 @@ async function importComponents(f, fileName) {
   const { merged, added, updated } = mergeComponents(app.state.components, f.components);
   // Updated definitions may change heights or NIC counts of components already in racks.
   const why = 'Importing these components would break your racks:';
-  if (!await checkCandidate(merged, app.state.racks, app.state.links, fileName, why)) return;
+  if (!await checkCandidate(merged, app.state.racks, app.state.links, app.state.powerLinks, fileName, why)) return;
   update((s) => {
     s.components = merged;
   });
@@ -2023,20 +2320,22 @@ async function importRack(f, fileName) {
     return;
   }
   // Fresh IDs so the import can't clash with racks, placements or links already here.
-  const { rack: incoming, links: incomingLinks } = copyRack(
-    sanitizeRack(f.rack), mode === 'add' ? uniqueRackName(f.rack.name) : f.rack.name, f.links ?? []);
+  const { rack: incoming, links: incomingLinks, powerLinks: incomingCords } = copyRack(
+    sanitizeRack(f.rack), mode === 'add' ? uniqueRackName(f.rack.name) : f.rack.name, f.links ?? [], f.powerLinks ?? []);
   const racks = mode === 'replace'
     ? app.state.racks.map((r) => (r === sameName ? { ...incoming, id: sameName.id } : r))
     : [...app.state.racks, incoming];
-  // Replacing a rack drops the links to the placements it had.
+  // Replacing a rack drops the links and power cords to what it had.
   const links = [...linksAmong(app.state.links, racks), ...incomingLinks];
+  const powerLinks = [...cordsAmong(app.state.powerLinks, racks), ...incomingCords];
   const { merged } = mergeComponents(app.state.components, f.components);
   // The rack's component definitions may change heights in your other racks.
-  if (!await checkCandidate(merged, racks, links, fileName, 'Importing this rack would break your other racks:')) return;
+  if (!await checkCandidate(merged, racks, links, powerLinks, fileName, 'Importing this rack would break your other racks:')) return;
   update((s) => {
     s.components = merged;
     s.racks = racks;
     s.links = links;
+    s.powerLinks = powerLinks;
   });
   const verb = mode === 'replace' ? 'Replaced' : 'Added';
   toast(`${verb} rack "${incoming.name}" with ${plural(incoming.placements.length, 'placed component')}.`);
@@ -2060,6 +2359,7 @@ async function clearSession() {
     s.components = [];
     s.racks = [];
     s.links = [];
+    s.powerLinks = [];
   });
   toast('Session cleared.');
 }

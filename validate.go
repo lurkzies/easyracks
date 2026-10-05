@@ -49,8 +49,9 @@ type validator struct {
 	// Rack, placement, PDU and link IDs must be unique across the whole file.
 	rackIDs, placementIDs, pduIDs, linkIDs map[string]bool
 	// placed maps each placement whose component is known to that component,
-	// so links can check their ports.
+	// and pdus each PDU ID to its PDU, so links can check their ends.
 	placed map[string]Component
+	pdus   map[string]PDU
 }
 
 func (v *validator) addf(path, format string, args ...any) {
@@ -102,7 +103,7 @@ func (v *validator) intRange(path, field string, n, min, max int) {
 func Validate(f File, presets *Presets) (File, []string) {
 	v := &validator{
 		rackIDs: map[string]bool{}, placementIDs: map[string]bool{}, pduIDs: map[string]bool{}, linkIDs: map[string]bool{},
-		placed: map[string]Component{},
+		placed: map[string]Component{}, pdus: map[string]PDU{},
 	}
 	out := File{Type: f.Type, Version: FormatVersion, Components: []Component{}}
 
@@ -152,7 +153,7 @@ func Validate(f File, presets *Presets) (File, []string) {
 		if f.Rack != nil || len(f.Racks) > 0 {
 			v.addf("rack", "a components file cannot contain racks")
 		}
-		if len(f.Links) > 0 {
+		if len(f.Links) > 0 || len(f.PowerLinks) > 0 {
 			v.addf("links", "a components file cannot contain links")
 		}
 	case TypeRack:
@@ -185,6 +186,9 @@ func Validate(f File, presets *Presets) (File, []string) {
 	}
 	if f.Type != TypeComponents && len(f.Links) > 0 {
 		out.Links = v.links(f.Links)
+	}
+	if f.Type != TypeComponents && len(f.PowerLinks) > 0 {
+		out.PowerLinks = v.powerLinks(f.PowerLinks)
 	}
 	return out, v.errs
 }
@@ -278,6 +282,9 @@ func (v *validator) rack(path string, r Rack, defs map[string]Component) Rack {
 		}
 		v.id(dpath, d.ID)
 		v.unique(dpath, d.ID, v.pduIDs)
+		if d.ID != "" {
+			v.pdus[d.ID] = d
+		}
 		v.text(dpath, "label", d.Label, false, MaxLabelLen)
 		switch d.Side {
 		case SideLeft, SideRight:
@@ -355,6 +362,105 @@ func (v *validator) links(links []Link) []Link {
 	return out
 }
 
+// powerLinks checks the power cords against the placements and PDUs recorded
+// while checking racks, and returns them normalized. Each PSU and each outlet
+// takes one cord, and a PSU only plugs into an outlet of its own type.
+func (v *validator) powerLinks(links []PowerLink) []PowerLink {
+	psus := map[PSURef]int{}       // PSU -> index of the cord using it
+	outlets := map[OutletRef]int{} // outlet -> index of the cord using it
+	out := make([]PowerLink, 0, len(links))
+	for i, l := range links {
+		l = normalizePowerLink(l)
+		path := fmt.Sprintf("powerLinks[%d]", i)
+		v.id(path, l.ID)
+		v.unique(path, l.ID, v.linkIDs)
+		okPSU := v.psu(path+".psu", l.PSU)
+		kind, okOutlet := v.outlet(path+".outlet", l.Outlet)
+		if okPSU && okOutlet && kind != l.PSU.Kind {
+			v.addf(path, "a %s PSU can't plug into a %s outlet", strings.ToUpper(l.PSU.Kind), strings.ToUpper(kind))
+		}
+		if okPSU {
+			if other, taken := psus[l.PSU]; taken {
+				v.addf(path, "%s PSU %d of placement %q is already plugged in by powerLinks[%d]",
+					strings.ToUpper(l.PSU.Kind), l.PSU.Index, l.PSU.PlacementID, other)
+			} else {
+				psus[l.PSU] = i
+			}
+		}
+		if okOutlet {
+			if other, taken := outlets[l.Outlet]; taken {
+				v.addf(path, "outlet %d of PDU %q is already used by powerLinks[%d]", l.Outlet.Index, l.Outlet.PDUID, other)
+			} else {
+				outlets[l.Outlet] = i
+			}
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func (v *validator) psu(path string, r PSURef) bool {
+	def, ok := v.placed[r.PlacementID]
+	if !ok {
+		v.addf(path, "placementId %q does not match any placement", r.PlacementID)
+		return false
+	}
+	var n int
+	switch r.Kind {
+	case OutletC13:
+		n = def.PSUs
+	case OutletC19:
+		n = def.PSUsC19
+	default:
+		v.addf(path, "kind must be %q or %q (got %q)", OutletC13, OutletC19, r.Kind)
+		return false
+	}
+	switch {
+	case n <= 0:
+		v.addf(path, "%s has no %s PSUs", def.Name, strings.ToUpper(r.Kind))
+	case r.Index < 1 || r.Index > n:
+		v.addf(path, "index must be between 1 and %d for %s's %s PSUs (got %d)", n, def.Name, strings.ToUpper(r.Kind), r.Index)
+	default:
+		return true
+	}
+	return false
+}
+
+// outlet checks an outlet reference and returns the outlet's type.
+func (v *validator) outlet(path string, r OutletRef) (string, bool) {
+	d, ok := v.pdus[r.PDUID]
+	if !ok {
+		v.addf(path, "pduId %q does not match any PDU", r.PDUID)
+		return "", false
+	}
+	order := outletOrder(d)
+	if r.Index < 1 || r.Index > len(order) {
+		v.addf(path, "index must be between 1 and %d (got %d)", len(order), r.Index)
+		return "", false
+	}
+	return order[r.Index-1], true
+}
+
+// outletOrder returns a PDU's outlet types from top to bottom: its own order
+// if that lists exactly its outlets, otherwise the C19s and then the C13s.
+func outletOrder(d PDU) []string {
+	n := map[string]int{}
+	for _, o := range d.Outlets {
+		n[o]++
+	}
+	if len(d.Outlets) > 0 && n[OutletC13] == d.C13 && n[OutletC19] == d.C19 && len(d.Outlets) == d.C13+d.C19 {
+		return d.Outlets
+	}
+	order := make([]string, 0, max(d.C13, 0)+max(d.C19, 0))
+	for range max(d.C19, 0) {
+		order = append(order, OutletC19)
+	}
+	for range max(d.C13, 0) {
+		order = append(order, OutletC13)
+	}
+	return order
+}
+
 func (v *validator) linkEnd(path string, e LinkEnd) bool {
 	def, ok := v.placed[e.PlacementID]
 	switch {
@@ -421,6 +527,14 @@ func normalizeRack(r Rack) Rack {
 	return r
 }
 
+func normalizePowerLink(l PowerLink) PowerLink {
+	l.ID = strings.TrimSpace(l.ID)
+	l.PSU.PlacementID = strings.TrimSpace(l.PSU.PlacementID)
+	l.PSU.Kind = strings.ToLower(strings.TrimSpace(l.PSU.Kind))
+	l.Outlet.PDUID = strings.TrimSpace(l.Outlet.PDUID)
+	return l
+}
+
 func normalizeLink(l Link) Link {
 	l.ID = strings.TrimSpace(l.ID)
 	l.A.PlacementID = strings.TrimSpace(l.A.PlacementID)
@@ -456,6 +570,7 @@ func BuildExport(scope FileType, rackID string, state File, presets *Presets) (F
 		}
 		out.Rack = r
 		out.Links = linksWithin(norm.Links, *r)
+		out.PowerLinks = powerWithin(norm.PowerLinks, *r)
 		used := usedIDs(*r)
 		out.Components = []Component{}
 		for _, c := range norm.Components {
@@ -467,6 +582,7 @@ func BuildExport(scope FileType, rackID string, state File, presets *Presets) (F
 	case TypeSession:
 		out.Racks = norm.Racks
 		out.Links = norm.Links
+		out.PowerLinks = norm.PowerLinks
 		out.Components = append(norm.Components, usedPresets(presets, norm.Racks...)...)
 	}
 	return out, nil
@@ -490,6 +606,24 @@ func linksWithin(links []Link, r Rack) []Link {
 	var out []Link
 	for _, l := range links {
 		if in[l.A.PlacementID] && in[l.B.PlacementID] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// powerWithin returns the power cords whose PSU and PDU are both in r, or nil if there are none.
+func powerWithin(links []PowerLink, r Rack) []PowerLink {
+	in := map[string]bool{}
+	for _, p := range r.Placements {
+		in[p.ID] = true
+	}
+	for _, d := range r.PDUs {
+		in[d.ID] = true
+	}
+	var out []PowerLink
+	for _, l := range links {
+		if in[l.PSU.PlacementID] && in[l.Outlet.PDUID] {
 			out = append(out, l)
 		}
 	}

@@ -552,6 +552,26 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   .ports { --port-w: 6px; gap: 1px; }
 }
 
+/* PSUs in the rear view: each one can be plugged into a PDU outlet. */
+.psu-ports { --psu-h: 7px; display: grid; grid-auto-flow: column; grid-auto-columns: auto; gap: 2px; }
+button.psu-port { width: 14px; height: var(--psu-h); padding: 0; border: 0; cursor: pointer; }
+button.psu-port.c19 { width: 16px; }
+button.psu-port:hover { box-shadow: inset 0 0 0 1px #fff; }
+button.psu-port.linked, button.outlet.linked { background: var(--cable); }
+button.psu-port.linked { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35); }
+button.psu-port:focus-visible, button.psu-port.hot, button.outlet.hot { outline: 2px solid #fff; outline-offset: 1px; }
+button.psu-port.selected, button.outlet.selected {
+  background: #fff;
+  outline: 2px solid #60a5fa;
+  outline-offset: 1px;
+  animation: port-pulse 1s ease-in-out infinite alternate;
+}
+/* While plugging in, the free PSUs or outlets of the right type show they can be picked. */
+[data-pick="outlet-c13"] .outlet.c13:not(.linked, .selected),
+[data-pick="outlet-c19"] .outlet.c19:not(.linked, .selected),
+[data-pick="psu-c13"] .psu-port.c13:not(.linked, .selected),
+[data-pick="psu-c19"] .psu-port.c19:not(.linked, .selected) { outline: 1px solid #93c5fd; outline-offset: 1px; }
+
 /* PDUs stand beside the rack and span its full height, outlets spread evenly down them. */
 .rack-body { display: flex; gap: 6px; }
 .pdu-side { display: flex; gap: 4px; }
@@ -638,6 +658,8 @@ button.outlet.lifted { outline: 2px solid #93c5fd; outline-offset: 1px; transfor
 .cable path { fill: none; stroke-linecap: round; }
 .cable-casing { stroke: rgb(0 0 0 / 0.5); stroke-width: 4; }
 .cable-wire { stroke: var(--cable); stroke-width: 2; }
+.cable.power .cable-casing { stroke-width: 5; }
+.cable.power .cable-wire { stroke-width: 3; }
 .cable.hot .cable-casing { stroke-width: 6; }
 .cable.hot .cable-wire { stroke-width: 3.5; }
 .cables:has(.hot) .cable:not(.hot) { opacity: 0.2; }

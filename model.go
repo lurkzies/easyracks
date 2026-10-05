@@ -98,13 +98,34 @@ type Link struct {
 	B  LinkEnd `json:"b"`
 }
 
+// PSURef is one PSU of a placement: the outlet type it takes ("c13" or "c19")
+// and its number among the component's PSUs of that type, from 1.
+type PSURef struct {
+	PlacementID string `json:"placementId"`
+	Kind        string `json:"kind"`
+	Index       int    `json:"index"`
+}
+
+// OutletRef is one outlet of a PDU, by its position from the top, from 1.
+type OutletRef struct {
+	PDUID string `json:"pduId"`
+	Index int    `json:"index"`
+}
+
+// PowerLink is a power cord from a PDU outlet to a PSU of the same type.
+type PowerLink struct {
+	ID     string    `json:"id"`
+	PSU    PSURef    `json:"psu"`
+	Outlet OutletRef `json:"outlet"`
+}
+
 // File is the envelope for all three export scopes:
 //   - components: Components only
 //   - rack:       one Rack plus the definitions it uses
 //   - session:    user Components, presets the racks use, and the Racks
 //
-// Rack and session files also carry network Links; a rack file holds only the
-// links with both ends in its rack.
+// Rack and session files also carry network Links and PowerLinks; a rack file
+// holds only those with both ends in its rack.
 type File struct {
 	Type       FileType    `json:"type"`
 	Version    int         `json:"version"`
@@ -112,6 +133,7 @@ type File struct {
 	Rack       *Rack       `json:"rack,omitempty"`  // rack files, and version 1 sessions
 	Racks      []Rack      `json:"racks,omitempty"` // sessions
 	Links      []Link      `json:"links,omitempty"`
+	PowerLinks []PowerLink `json:"powerLinks,omitempty"`
 }
 
 type Category struct {

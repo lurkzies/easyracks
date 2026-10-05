@@ -37,6 +37,10 @@ func link(id, pa string, a int, pb string, b int) Link {
 	return Link{ID: id, A: LinkEnd{PlacementID: pa, Port: a}, B: LinkEnd{PlacementID: pb, Port: b}}
 }
 
+func power(id, placement, kind string, psu int, pduID string, outlet int) PowerLink {
+	return PowerLink{ID: id, PSU: PSURef{PlacementID: placement, Kind: kind, Index: psu}, Outlet: OutletRef{PDUID: pduID, Index: outlet}}
+}
+
 func pdu(id, side string, c13, c19 int) PDU {
 	return PDU{ID: id, Side: side, C13: c13, C19: c19}
 }
@@ -84,6 +88,15 @@ func TestValidate(t *testing.T) {
 	}
 	withPDUs := func(pdus ...PDU) func(*File) {
 		return func(f *File) { f.Racks[0].PDUs = pdus }
+	}
+	// withPower gives c1 (2 C13 PSUs) one C19 PSU too, mounts a PDU with
+	// outlets C13, C19, C13 from the top, and adds the given cords.
+	withPower := func(links ...PowerLink) func(*File) {
+		return func(f *File) {
+			f.Components[0].PSUsC19 = 1
+			f.Racks[0].PDUs = []PDU{{ID: "d1", Side: "left", C13: 2, C19: 1, Outlets: []string{"c13", "c19", "c13"}}}
+			f.PowerLinks = links
+		}
 	}
 	tooMany := make([]Rack, MaxRacks+1)
 	for i := range tooMany {
@@ -158,6 +171,35 @@ func TestValidate(t *testing.T) {
 			f.Type, f.Racks = TypeComponents, nil
 			f.Links = []Link{link("l1", "p1", 1, "p1", 2)}
 		}, "cannot contain links"},
+
+		{"power cords", withPower(power("w1", "p1", "c13", 1, "d1", 1), power("w2", "p1", "c13", 2, "d1", 3), power("w3", "p1", "c19", 1, "d1", 2)), ""},
+		{"power cords in a rack file", func(f *File) { withPower(power("w1", "p1", "c13", 1, "d1", 1))(f); asRackFile(f) }, ""},
+		{"power cord to the wrong outlet type", withPower(power("w1", "p1", "c13", 1, "d1", 2)), "powerLinks[0]: a C13 PSU can't plug into a C19 outlet"},
+		{"power cord from a missing PSU", withPower(power("w1", "p1", "c13", 3, "d1", 1)), "powerLinks[0].psu: index must be between 1 and 2"},
+		{"power cord from a PSU type it lacks", func(f *File) {
+			withPower(power("w1", "p1", "c19", 1, "d1", 2))(f)
+			f.Components[0].PSUsC19 = 0
+		}, "Dell R750 has no C19 PSUs"},
+		{"power cord with an unknown PSU kind", withPower(power("w1", "p1", "c20", 1, "d1", 1)), `kind must be "c13" or "c19" (got "c20")`},
+		{"power cord to a missing outlet", withPower(power("w1", "p1", "c13", 1, "d1", 4)), "powerLinks[0].outlet: index must be between 1 and 3"},
+		{"power cord to an unknown PDU", withPower(power("w1", "p1", "c13", 1, "d9", 1)), `pduId "d9" does not match any PDU`},
+		{"power cord to an unknown placement", withPower(power("w1", "p9", "c13", 1, "d1", 1)), `placementId "p9" does not match any placement`},
+		{"PSU plugged in twice", withPower(power("w1", "p1", "c13", 1, "d1", 1), power("w2", "p1", "c13", 1, "d1", 3)),
+			`powerLinks[1]: C13 PSU 1 of placement "p1" is already plugged in by powerLinks[0]`},
+		{"outlet used twice", withPower(power("w1", "p1", "c13", 1, "d1", 1), power("w2", "p1", "c13", 2, "d1", 1)),
+			`powerLinks[1]: outlet 1 of PDU "d1" is already used by powerLinks[0]`},
+		{"power cord id shared with a link", func(f *File) {
+			withLinks(link("x1", "p1", 1, "p2", 1))(f)
+			withPower(power("x1", "p1", "c13", 1, "d1", 1))(f)
+		}, `powerLinks[0]: duplicate id "x1"`},
+		{"power cords in a components file", func(f *File) {
+			f.Type, f.Racks = TypeComponents, nil
+			f.PowerLinks = []PowerLink{power("w1", "p1", "c13", 1, "d1", 1)}
+		}, "cannot contain links"},
+		{"default outlet order puts C19s first", func(f *File) {
+			withPower(power("w1", "p1", "c19", 1, "d1", 1))(f)
+			f.Racks[0].PDUs[0].Outlets = nil
+		}, ""},
 
 		{"PDUs", withPDUs(pdu("d1", "left", 24, 6), pdu("d2", "right", 0, 12)), ""},
 		{"three PDUs a side", withPDUs(pdu("d1", "left", 1, 0), pdu("d2", "left", 1, 0), pdu("d3", "left", 1, 0)), ""},
@@ -296,6 +338,11 @@ func TestBuildExport(t *testing.T) {
 		link("l1", "p1", 1, "p2", 1), // within Rack A
 		link("l2", "p1", 2, "p3", 1), // Rack A to Rack B
 	}
+	state.Racks[0].PDUs = []PDU{pdu("d1", "left", 4, 0)}
+	state.PowerLinks = []PowerLink{
+		power("w1", "p1", "c13", 1, "d1", 1), // within Rack A
+		power("w2", "p3", "c13", 1, "d1", 2), // Rack B's server on Rack A's PDU
+	}
 	tests := []struct {
 		scope     FileType
 		rackID    string
@@ -303,11 +350,12 @@ func TestBuildExport(t *testing.T) {
 		wantRack  string // name of the single rack in a rack file
 		wantRacks int    // number of racks in a session file
 		wantLinks int
+		wantPower int
 	}{
-		{TypeComponents, "", "c1,c2", "", 0, 0},
-		{TypeRack, "r1", "c1,preset:cisco-isr4331", "Rack A", 0, 1},
-		{TypeRack, "r2", "preset:hp-dl380-g6", "Rack B", 0, 0},
-		{TypeSession, "", "c1,c2,preset:cisco-isr4331,preset:hp-dl380-g6", "", 2, 2},
+		{TypeComponents, "", "c1,c2", "", 0, 0, 0},
+		{TypeRack, "r1", "c1,preset:cisco-isr4331", "Rack A", 0, 1, 1},
+		{TypeRack, "r2", "preset:hp-dl380-g6", "Rack B", 0, 0, 0},
+		{TypeSession, "", "c1,c2,preset:cisco-isr4331,preset:hp-dl380-g6", "", 2, 2, 2},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.scope)+tt.rackID, func(t *testing.T) {
@@ -330,6 +378,9 @@ func TestBuildExport(t *testing.T) {
 			}
 			if len(out.Links) != tt.wantLinks {
 				t.Errorf("links = %+v, want %d", out.Links, tt.wantLinks)
+			}
+			if len(out.PowerLinks) != tt.wantPower {
+				t.Errorf("power links = %+v, want %d", out.PowerLinks, tt.wantPower)
 			}
 			if _, errs := Validate(out, presets); len(errs) > 0 {
 				t.Errorf("exported file does not validate: %v", errs)
