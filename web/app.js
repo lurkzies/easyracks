@@ -271,8 +271,9 @@ function cableColor(id) {
 
 // ---- PDUs ----
 // Vertical (0U) power strips on either side of a rack, as seen from the rear:
-// { id, side: 'left' | 'right', label?, c13, c19 }. Within a side, PDUs are
-// listed from the rack outward.
+// { id, side: 'left' | 'right', label?, color?, c13, c19, outlets? }. Within a
+// side, PDUs are listed from the rack outward. outlets, when set, is a custom
+// top-to-bottom order of 'c13' and 'c19'; otherwise the C19s come first.
 
 const maxPdusPerSide = () => limit('maxPdusPerSide', 3);
 const pdusOn = (rack, side) => rack.pdus.filter((d) => d.side === side);
@@ -281,6 +282,29 @@ const sideName = (side) => (side === 'left' ? 'Left' : 'Right');
 function pduName(rack, d) {
   if (d.label) return d.label;
   return `${sideName(d.side)} PDU ${pdusOn(rack, d.side).indexOf(d) + 1}`;
+}
+
+const DEFAULT_PDU_COLOR = '#23272e'; // matches --pdu-body in style.css (light theme)
+
+const defaultOutlets = (c13, c19) => [...Array(c19).fill('c19'), ...Array(c13).fill('c13')];
+
+// pduOutlets returns a PDU's outlets from top to bottom.
+function pduOutlets(d) {
+  const o = d.outlets;
+  const fits = Array.isArray(o)
+    && o.filter((k) => k === 'c13').length === d.c13 && o.filter((k) => k === 'c19').length === d.c19
+    && o.length === d.c13 + d.c19;
+  return fits ? o : defaultOutlets(d.c13, d.c19);
+}
+
+// fitOutlets keeps a custom order through a change of counts: outlets beyond
+// the new counts go from the bottom, and new ones are added at the bottom.
+function fitOutlets(order, c13, c19) {
+  const want = { c13, c19 };
+  const have = { c13: 0, c19: 0 };
+  const out = order.filter((k) => have[k] < want[k] && ++have[k]);
+  for (const k of ['c19', 'c13']) while (have[k]++ < want[k]) out.push(k);
+  return out;
 }
 
 function pduSpec(d) {
@@ -713,29 +737,47 @@ function pduSide(rack, side) {
 }
 
 const U_PX = 26; // matches --u in style.css
+const OUTLET_PITCH_PX = 12; // the tallest outlet (C19) plus a little air
 
-// pduStrip draws a PDU with as many of its outlets as fit the rack's height
-// (C19s first), and "+N" for the rest.
+// pduStrip draws a PDU running the full height of its rack, with its outlets
+// spread evenly down it. When they don't fit in one column they wrap into
+// more, so every outlet is always shown (and can be dragged).
 function pduStrip(rack, d) {
   const name = pduName(rack, d);
-  let room = rack.heightU * U_PX - 64; // less the name and the "+N"
-  const shown = [];
-  for (const kind of [...Array(d.c19).fill('c19'), ...Array(d.c13).fill('c13')]) {
-    room -= kind === 'c19' ? 12 : 10;
-    if (room < 0) break;
-    shown.push(kind);
-  }
-  const more = d.c13 + d.c19 - shown.length;
-  return el('button', {
-    type: 'button',
-    class: 'pdu',
-    title: `${name}\n${pduSpec(d)}`,
-    'aria-label': `${name}, ${pduSpec(d)}. Edit PDU.`,
-    onclick: () => openPduDialog(rack.id, d.id),
+  const order = pduOutlets(d);
+  const room = Math.max(rack.heightU * U_PX - 56, OUTLET_PITCH_PX); // less the name
+  const cols = Math.ceil(order.length * OUTLET_PITCH_PX / room);
+  const rows = Math.ceil(order.length / cols);
+  const edit = () => openPduDialog(rack.id, d.id);
+  return el('div', {
+    class: d.color ? 'pdu pdu-custom' : 'pdu',
+    role: 'group',
+    'data-pdu-id': d.id,
+    'aria-label': `${name}, ${pduSpec(d)}`,
+    style: d.color ? { '--pdu-c': d.color, '--pdu-ink-c': inkFor(d.color) } : null,
+    onclick: (e) => {
+      if (!e.target.closest('button')) edit();
+    },
   },
-    el('span', { class: 'pdu-name' }, name),
-    el('span', { class: 'outlets', 'aria-hidden': 'true' }, shown.map((kind) => el('i', { class: `outlet ${kind}` }))),
-    more > 0 && el('span', { class: 'more', 'aria-hidden': 'true' }, `+${more}`),
+    el('button', {
+      type: 'button',
+      class: 'pdu-name',
+      title: `${name}\n${pduSpec(d)}`,
+      'aria-label': `${name}, ${pduSpec(d)}. Edit PDU.`,
+      onclick: edit,
+    }, name),
+    el('div', { class: 'outlets', style: { gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` } },
+      order.map((kind, i) => el('button', {
+        type: 'button',
+        class: `outlet ${kind}`,
+        'data-kind': kind,
+        title: `${kind.toUpperCase()} outlet ${i + 1} of ${order.length}\nDrag to move it`,
+        'aria-label': `${name}, outlet ${i + 1} of ${order.length}, ${kind.toUpperCase()}. `
+          + 'Arrow keys move it; Enter edits the PDU.',
+        onclick: edit,
+        onpointerdown: (e) => beginOutletDrag(e, rack.id, d.id),
+        onkeydown: (e) => onOutletKey(e, rack.id, d.id, i),
+      }))),
   );
 }
 
@@ -1379,12 +1421,14 @@ function removeLink() {
 
 // ---- PDU dialog (add / edit / delete) ----
 
-const pduForm = { rackId: null, pduId: null };
+const pduForm = { rackId: null, pduId: null, color: null, resetOrder: false };
 
 function openPduDialog(rackId, pduId, side = 'left') {
-  Object.assign(pduForm, { rackId, pduId });
   const rack = rackById(rackId);
   const d = rack.pdus.find((x) => x.id === pduId);
+  Object.assign(pduForm, { rackId, pduId, color: d?.color ?? null, resetOrder: false });
+  syncPduColor();
+  $('#pdu-order-note').hidden = !d?.outlets;
   $('#pdu-title').textContent = d ? `Edit ${pduName(rack, d)}` : 'Add PDU';
   $('#pdu-sub').textContent = `${rack.name} · mounted vertically on the side, taking no rack units.`;
   $('#pdu-submit').textContent = d ? 'Save' : 'Add PDU';
@@ -1402,6 +1446,12 @@ function openPduDialog(rackId, pduId, side = 'left') {
   showFormError('#pdu-error', '');
   $('#pdu-dialog').showModal();
   $('#pdu-label').focus();
+}
+
+// syncPduColor shows the chosen color, or the default one, in the picker.
+function syncPduColor() {
+  $('#pdu-color').value = pduForm.color ?? DEFAULT_PDU_COLOR;
+  $('#pdu-color-default').setAttribute('aria-pressed', String(!pduForm.color));
 }
 
 function pduFormError(rack, d) {
@@ -1431,13 +1481,21 @@ function onPduSubmit(e) {
 
   const existing = rack.pdus.find((x) => x.id === pduForm.pduId);
   const { label, ...rest } = data;
-  const fields = { ...rest, ...(label && { label }) };
+  const custom = existing?.outlets && !pduForm.resetOrder;
+  const fields = {
+    ...rest,
+    ...(label && { label }),
+    ...(pduForm.color && { color: pduForm.color }),
+    ...(custom && { outlets: fitOutlets(pduOutlets(existing), data.c13, data.c19) }),
+  };
   update(() => {
     if (!existing) {
       rack.pdus.push({ id: newId('d'), ...fields });
       return;
     }
     delete existing.label;
+    delete existing.color;
+    delete existing.outlets;
     if (existing.side !== fields.side) {
       // Moving sides: it goes on the outside of its new side.
       rack.pdus = [...rack.pdus.filter((x) => x !== existing), Object.assign(existing, fields)];
@@ -1457,6 +1515,116 @@ function deletePdu() {
   });
   $('#pdu-dialog').close();
   toast(`Deleted ${name} from ${rack.name}.`);
+}
+
+// ---- Rearranging PDU outlets ----
+// An outlet can be dragged to another spot on its PDU (the others shift to
+// make room), or moved one step at a time with the arrow keys.
+
+let outletDrag = null;
+
+function setOutlets(rackId, pduId, order) {
+  const d = rackById(rackId).pdus.find((x) => x.id === pduId);
+  const same = order.every((k, i) => k === pduOutlets(d)[i]);
+  if (same) return false;
+  update(() => {
+    if (order.every((k, i) => k === defaultOutlets(d.c13, d.c19)[i])) delete d.outlets;
+    else d.outlets = order;
+  });
+  return true;
+}
+
+const outletButtons = (pduId) =>
+  [...document.querySelectorAll(`#rack-view .pdu[data-pdu-id="${CSS.escape(pduId)}"] .outlet`)];
+
+function onOutletKey(e, rackId, pduId, i) {
+  const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const order = [...pduOutlets(rackById(rackId).pdus.find((x) => x.id === pduId))];
+  const j = i + step;
+  if (j < 0 || j >= order.length) return;
+  [order[i], order[j]] = [order[j], order[i]];
+  setOutlets(rackId, pduId, order);
+  outletButtons(pduId)[j]?.focus();
+}
+
+function beginOutletDrag(e, rackId, pduId) {
+  if (e.button !== 0 || outletDrag || drag) return;
+  const node = e.currentTarget;
+  outletDrag = {
+    rackId, pduId, node,
+    grid: node.parentElement,
+    from: [...node.parentElement.children].indexOf(node),
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    active: false,
+  };
+  document.addEventListener('pointermove', onOutletDragMove);
+  document.addEventListener('pointerup', onOutletDragEnd);
+  document.addEventListener('pointercancel', onOutletDragEnd);
+}
+
+// While dragging, the outlet itself moves to the spot nearest the pointer, so
+// the PDU always shows the order a drop would give.
+function onOutletDragMove(e) {
+  const od = outletDrag;
+  if (e.pointerId !== od.pointerId) return;
+  if (!od.active) {
+    if (Math.hypot(e.clientX - od.startX, e.clientY - od.startY) < DRAG_THRESHOLD_PX) return;
+    od.active = true;
+    od.node.classList.add('lifted');
+    document.body.classList.add('dragging');
+  }
+  e.preventDefault();
+  const outlets = [...od.grid.children];
+  let nearest = od.node;
+  let best = Infinity;
+  for (const o of outlets) {
+    const box = o.getBoundingClientRect();
+    const dist = Math.hypot(box.left + box.width / 2 - e.clientX, box.top + box.height / 2 - e.clientY);
+    if (dist < best) [nearest, best] = [o, dist];
+  }
+  if (nearest === od.node) return;
+  const ahead = outlets.indexOf(nearest) > outlets.indexOf(od.node);
+  nearest[ahead ? 'after' : 'before'](od.node);
+}
+
+function onOutletDragEnd(e) {
+  const od = outletDrag;
+  if (e.pointerId !== od.pointerId) return;
+  endOutletDrag();
+  if (!od.active) return; // a plain click: it opens the PDU dialog
+  suppressNextClick();
+  if (e.type === 'pointercancel') {
+    render();
+    return;
+  }
+  const order = [...od.grid.children].map((n) => n.dataset.kind);
+  const to = [...od.grid.children].indexOf(od.node);
+  if (setOutlets(od.rackId, od.pduId, order)) {
+    toast(`Moved ${od.node.dataset.kind.toUpperCase()} outlet ${od.from + 1} to position ${to + 1}.`);
+  } else render();
+}
+
+function endOutletDrag() {
+  outletDrag.node.classList.remove('lifted');
+  document.body.classList.remove('dragging');
+  document.removeEventListener('pointermove', onOutletDragMove);
+  document.removeEventListener('pointerup', onOutletDragEnd);
+  document.removeEventListener('pointercancel', onOutletDragEnd);
+  outletDrag = null;
+}
+
+// cancelOutletDrag (Escape) puts the outlets back where they were.
+function cancelOutletDrag() {
+  if (!outletDrag?.active) return false;
+  endOutletDrag();
+  suppressNextClick();
+  render();
+  toast('Drag cancelled.');
+  return true;
 }
 
 // ---- Drag and drop ----
@@ -1926,6 +2094,18 @@ function wireEvents() {
   $('#pdu-form').addEventListener('submit', onPduSubmit);
   $('#pdu-form').addEventListener('input', () => showFormError('#pdu-error', ''));
   $('#pdu-delete').addEventListener('click', deletePdu);
+  $('#pdu-color').addEventListener('input', () => {
+    pduForm.color = $('#pdu-color').value.toLowerCase();
+    syncPduColor();
+  });
+  $('#pdu-color-default').addEventListener('click', () => {
+    pduForm.color = null;
+    syncPduColor();
+  });
+  $('#pdu-order-reset').addEventListener('click', () => {
+    pduForm.resetOrder = true;
+    $('#pdu-order-note').hidden = true;
+  });
   $('#link-remove').addEventListener('click', removeLink);
 
   // Any [data-close] button closes the dialog it sits in.
@@ -1938,7 +2118,7 @@ function wireEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (cancelDrag()) {
+    if (cancelDrag() || cancelOutletDrag()) {
       e.preventDefault();
     } else if (!document.querySelector('dialog[open]') && cancelLinking()) {
       e.preventDefault();

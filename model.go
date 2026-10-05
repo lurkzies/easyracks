@@ -64,14 +64,24 @@ const (
 	SideRight = "right"
 )
 
+// Outlet types on a PDU.
+const (
+	OutletC13 = "c13"
+	OutletC19 = "c19"
+)
+
 // PDU is a vertical (0U) power strip mounted on one side of a rack.
 // Within a side, PDUs are listed from the rack outward.
 type PDU struct {
 	ID    string `json:"id"`
 	Side  string `json:"side"`
 	Label string `json:"label,omitempty"`
+	Color string `json:"color,omitempty"` // empty means the default PDU color
 	C13   int    `json:"c13"`
 	C19   int    `json:"c19"`
+	// Outlets lists the outlet types from top to bottom, matching C13 and C19.
+	// Empty means the default order: the C19s, then the C13s.
+	Outlets []string `json:"outlets,omitempty"`
 }
 
 // LinkEnd is one NIC: a placement and a port number from 1 to its component's NICs.

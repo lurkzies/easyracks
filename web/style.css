@@ -550,7 +550,7 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   .ports { --port-w: 6px; gap: 1px; }
 }
 
-/* PDUs stand beside the rack and span its full height. */
+/* PDUs stand beside the rack and span its full height, outlets spread evenly down them. */
 .rack-body { display: flex; gap: 6px; }
 .pdu-side { display: flex; gap: 4px; }
 .pdu, .pdu-add {
@@ -558,37 +558,58 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   flex: none;
   flex-direction: column;
   align-items: center;
-  width: 24px;
+  min-width: 24px;
   border-radius: 5px;
   font: inherit;
   cursor: pointer;
 }
 .pdu {
+  /* Custom colors set --pdu-c and --pdu-ink-c inline. */
+  --pdu-c: var(--pdu-body);
+  --pdu-ink-c: var(--pdu-ink);
   gap: 6px;
-  padding: 8px 0 6px;
-  border: 1px solid var(--pdu-edge);
-  background: var(--pdu-body);
-  box-shadow: var(--rack-shadow);
-  color: var(--pdu-ink);
+  padding: 8px 4px 6px;
+  border: 1px solid color-mix(in srgb, var(--pdu-c) 60%, var(--pdu-edge));
+  background: linear-gradient(to right, color-mix(in srgb, var(--pdu-c) 88%, white), var(--pdu-c) 55%);
+  box-shadow: var(--rack-shadow), inset 0 1px 0 rgb(255 255 255 / 0.12);
+  color: var(--pdu-ink-c);
 }
+/* A custom color gets a frame in the rack's own color, so it stands apart from the canvas. */
+.pdu-custom { border: 2px solid var(--rack-frame); padding: 7px 3px 5px; }
 .pdu:hover { border-color: var(--slot-active); }
-.pdu:focus-visible, .pdu-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pdu-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pdu-name {
   flex: none;
-  max-height: 56px;
+  max-height: 48px;
+  padding: 0;
   overflow: hidden;
-  font-size: 10px;
-  font-weight: 600;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 600 10px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   white-space: nowrap;
   text-overflow: ellipsis;
   writing-mode: vertical-rl;
   transform: rotate(180deg);
+  cursor: pointer;
 }
-.outlets { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 3px; min-height: 0; overflow: hidden; }
+.pdu-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+/* Column-major grid with equal rows: outlets fill the strip top to bottom with even spacing. */
+.outlets {
+  display: grid;
+  flex: 1;
+  grid-auto-flow: column;
+  grid-auto-columns: 16px;
+  place-items: center;
+  min-height: 0;
+}
 .outlet { display: block; flex: none; border: 1px solid rgb(255 255 255 / 0.32); background: #0b0d10; }
 .outlet.c13 { width: 11px; height: 7px; border-radius: 1px 1px 3px 3px; }
 .outlet.c19 { width: 14px; height: 9px; border-radius: 2px; border-color: #d97706; }
-.pdu .more { font-size: 9px; }
+button.outlet { padding: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+button.outlet:hover { border-color: #fff; }
+button.outlet:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+button.outlet.lifted { outline: 2px solid #93c5fd; outline-offset: 1px; transform: scale(1.3); }
 .pdu-add {
   justify-content: center;
   padding: 0;
@@ -732,6 +753,16 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .field-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .field-row > .field { min-width: 0; }
 .input-color { width: 64px; height: 38px; padding: 3px; cursor: pointer; }
+.color-pick { display: flex; align-items: center; gap: 6px; }
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .dialog .field-hint { margin-top: 6px; font-size: 12.5px; color: var(--text-muted); }
 .dialog .dialog-sub { margin: -4px 0 0; font-size: 13px; }
 select.input { cursor: pointer; }

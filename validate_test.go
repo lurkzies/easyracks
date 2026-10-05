@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -163,6 +164,14 @@ func TestValidate(t *testing.T) {
 		{"PDU without outlets", withPDUs(pdu("d1", "left", 0, 0)), "needs at least one outlet"},
 		{"too many C13 outlets", withPDUs(pdu("d1", "left", 65, 0)), "c13 must be between 0 and 64"},
 		{"negative C19 outlets", withPDUs(pdu("d1", "right", 4, -1)), "c19 must be between 0 and 64"},
+		{"PDU color", withPDUs(PDU{ID: "d1", Side: "left", C13: 1, Color: "#c0ffee"}), ""},
+		{"bad PDU color", withPDUs(PDU{ID: "d1", Side: "left", C13: 1, Color: "red"}), `color "red" must be a hex color`},
+		{"outlet order", withPDUs(PDU{ID: "d1", Side: "left", C13: 2, C19: 1, Outlets: []string{"c13", "c19", "c13"}}), ""},
+		{"outlet order missing one", withPDUs(PDU{ID: "d1", Side: "left", C13: 2, C19: 1, Outlets: []string{"c13", "c19"}}),
+			"outlets lists 1 C13 and 1 C19, but the PDU has 2 and 1"},
+		{"outlet order with the wrong mix", withPDUs(PDU{ID: "d1", Side: "left", C13: 2, C19: 1, Outlets: []string{"c19", "c19", "c13"}}),
+			"outlets lists 1 C13 and 2 C19"},
+		{"unknown outlet type", withPDUs(PDU{ID: "d1", Side: "left", C13: 1, Outlets: []string{"nema"}}), `unknown outlet type "nema"`},
 		{"PDU id reused in another rack", func(f *File) {
 			withPDUs(pdu("d1", "left", 1, 0))(f)
 			r := rack("r2", "Rack B")
@@ -214,7 +223,7 @@ func TestValidateNormalizes(t *testing.T) {
 		Rack{ID: "r1", Name: " R ", HeightU: 10, Placements: []Placement{
 			{ID: "p2", ComponentID: "c1", StartU: 5},
 			{ID: "p1", ComponentID: " c1", StartU: 2, Label: " web-01 "},
-		}, PDUs: []PDU{{ID: " d1 ", Side: " Left ", Label: " A1 ", C13: 8}}},
+		}, PDUs: []PDU{{ID: " d1 ", Side: " Left ", Label: " A1 ", Color: " #ABCDEF", C13: 1, C19: 1, Outlets: []string{" C19", "c13 "}}}},
 	)
 	f.Components[0].NICs = 1
 	f.Links = []Link{link(" l1 ", " p1", 1, "p2 ", 1)}
@@ -236,13 +245,13 @@ func TestValidateNormalizes(t *testing.T) {
 	if p := r.Placements[0]; p.Label != "web-01" || p.ComponentID != "c1" {
 		t.Errorf("placement not trimmed: %+v", p)
 	}
-	if want := (PDU{ID: "d1", Side: "left", Label: "A1", C13: 8}); r.PDUs[0] != want {
+	if want := (PDU{ID: "d1", Side: "left", Label: "A1", Color: "#abcdef", C13: 1, C19: 1, Outlets: []string{"c19", "c13"}}); !reflect.DeepEqual(r.PDUs[0], want) {
 		t.Errorf("PDU = %+v, want %+v", r.PDUs[0], want)
 	}
 	if want := link("l1", "p1", 1, "p2", 1); norm.Links[0] != want {
 		t.Errorf("link = %+v, want %+v", norm.Links[0], want)
 	}
-	if f.Racks[0].Placements[0].ID != "p2" {
+	if f.Racks[0].Placements[0].ID != "p2" || f.Racks[0].PDUs[0].Outlets[0] != " C19" {
 		t.Error("Validate modified its input")
 	}
 }

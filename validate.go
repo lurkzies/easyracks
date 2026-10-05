@@ -288,8 +288,31 @@ func (v *validator) rack(path string, r Rack, defs map[string]Component) Rack {
 		if d.C13 == 0 && d.C19 == 0 {
 			v.addf(dpath, "needs at least one outlet")
 		}
+		if d.Color != "" && !colorRe.MatchString(d.Color) {
+			v.addf(dpath, "color %q must be a hex color like #1a2b3c", d.Color)
+		}
+		v.outlets(dpath, d)
 	}
 	return r
+}
+
+// outlets checks that a PDU's outlet order, if it has one, lists exactly its outlets.
+func (v *validator) outlets(path string, d PDU) {
+	if len(d.Outlets) == 0 {
+		return
+	}
+	n := map[string]int{}
+	for _, o := range d.Outlets {
+		if o != OutletC13 && o != OutletC19 {
+			v.addf(path, "outlets: unknown outlet type %q (expected %q or %q)", o, OutletC13, OutletC19)
+			return
+		}
+		n[o]++
+	}
+	if n[OutletC13] != d.C13 || n[OutletC19] != d.C19 {
+		v.addf(path, "outlets lists %d C13 and %d C19, but the PDU has %d and %d",
+			n[OutletC13], n[OutletC19], d.C13, d.C19)
+	}
 }
 
 // links checks the network links against the placements recorded while
@@ -379,6 +402,14 @@ func normalizeRack(r Rack) Rack {
 			d.ID = strings.TrimSpace(d.ID)
 			d.Side = strings.ToLower(strings.TrimSpace(d.Side))
 			d.Label = strings.TrimSpace(d.Label)
+			d.Color = strings.ToLower(strings.TrimSpace(d.Color))
+			if len(d.Outlets) > 0 {
+				os := make([]string, len(d.Outlets))
+				for j, o := range d.Outlets {
+					os[j] = strings.ToLower(strings.TrimSpace(o))
+				}
+				d.Outlets = os
+			}
 			ds[i] = d
 		}
 		r.PDUs = ds

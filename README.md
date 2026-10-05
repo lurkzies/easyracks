@@ -13,7 +13,8 @@ This is a prototype: working state is kept in the browser, and a Go backend serv
 - **Placement editing**: click a placed component to label it (e.g. a hostname), move it to another rack or U, or remove it. Overlaps and components that don't fit are refused with a reason.
 - **Rear view**: switch between **Front** and **Rear** in the bar above the racks. The rear view shows every NIC as its own port, the rack's side-mounted PDUs, and the network cables between ports. Placing and dragging work the same in both views.
 - **Network links**: in the rear view, click a free port, then the port at the other end, to link them (in the same rack or across racks; Escape cancels). Each port takes one cable. Click a linked port to see or remove its link. Cables can be hidden with **Show cables**. Removing a component removes its links, and a component's NICs can't be reduced below a linked port.
-- **PDUs**: vertical (0U) power strips on the left or right side of a rack, as seen from the rear, up to 3 per side. Each has an optional label and a number of C13 and C19 outlets (up to 64 of each). In the rear view, use the **+** beside a rack to add one, or click a PDU to edit or delete it. The rack's header compares its PSU count with its outlets.
+- **PDUs**: vertical (0U) power strips on the left or right side of a rack, as seen from the rear, up to 3 per side. Each has an optional label, an optional custom color, and a number of C13 and C19 outlets (up to 64 of each). A PDU runs the full height of its rack with its outlets spread evenly down it, wrapping into extra columns when they don't fit in one. In the rear view, use the **+** beside a rack to add one, or click a PDU to edit or delete it. The rack's header compares its PSU count with its outlets.
+- **Outlet layout**: drag an outlet to another spot on its PDU (Escape cancels), or focus it and use the up and down arrow keys. Changing a PDU's outlet counts keeps the custom order, adding or removing outlets at the bottom; the PDU dialog can reset it to the default (C19s first).
 - **Import/export**: export the component list, any single rack, or the whole session as JSON. Imports are validated by the server before anything changes.
 - **Autosave**: work is saved in the browser (localStorage) and survives a reload.
 
@@ -79,7 +80,10 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
         { "id": "p_01", "componentId": "c_8f2a", "startU": 10, "label": "web-01" },
         { "id": "p_02", "componentId": "preset:cisco-c3850-48t", "startU": 42, "label": "sw-01" }
       ],
-      "pdus": [{ "id": "d_01", "side": "left", "label": "PDU-A1", "c13": 20, "c19": 4 }]
+      "pdus": [
+        { "id": "d_01", "side": "left", "label": "PDU-A1", "c13": 20, "c19": 4 },
+        { "id": "d_02", "side": "right", "color": "#b91c1c", "c13": 2, "c19": 1, "outlets": ["c13", "c19", "c13"] }
+      ]
     }
   ],
   "links": [
@@ -92,7 +96,7 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 - A **session** lists its racks in display order (left to right) under `racks`.
 - A **components** file holds your own components only.
 - A **rack** file holds one rack under `rack`, plus the definitions of every component it uses, so it can be imported on its own.
-- **PDUs** are listed per rack under `pdus`. `side` is `left` or `right`, as seen from the rear; within a side they're listed from the rack outward. Each needs at least one outlet.
+- **PDUs** are listed per rack under `pdus`. `side` is `left` or `right`, as seen from the rear; within a side they're listed from the rack outward. Each needs at least one outlet. `color` is optional (the default PDU color otherwise). `outlets` is an optional top-to-bottom order of `c13` and `c19` that must list exactly the PDU's outlets; without it, the C19s come first.
 - **Links** join two NICs, each given as a placement and a port numbered from 1 to its component's NIC count. A port can be in only one link. A session's links can span racks; a rack file holds only the links with both ends in that rack.
 - Rack, placement, PDU and link IDs are unique across a file.
 - Categories: `server`, `switch`, `router`, `pdu`, `patch-panel`, `other`.

@@ -198,13 +198,22 @@
         <span class="field-label">Label (optional)</span>
         <input id="pdu-label" class="input" maxlength="64" autocomplete="off" placeholder="e.g. PDU-A1">
       </label>
-      <label class="field">
-        <span class="field-label">Side (seen from the rear)</span>
-        <select id="pdu-side" class="input">
-          <option value="left">Left</option>
-          <option value="right">Right</option>
-        </select>
-      </label>
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">Side (seen from the rear)</span>
+          <select id="pdu-side" class="input">
+            <option value="left">Left</option>
+            <option value="right">Right</option>
+          </select>
+        </label>
+        <div class="field field-color">
+          <label class="field-label" for="pdu-color">Color</label>
+          <div class="color-pick">
+            <input id="pdu-color" class="input input-color" type="color">
+            <button id="pdu-color-default" type="button" class="chip">Default</button>
+          </div>
+        </div>
+      </div>
       <div class="field-row field-row-2">
         <label class="field">
           <span class="field-label">C13 outlets</span>
@@ -216,6 +225,10 @@
         </label>
       </div>
       <p class="field-hint">C13 takes the standard plug on most servers and switches; C19 takes the larger, higher-current plug.</p>
+      <p id="pdu-order-note" class="field-hint">
+        Outlets are in a custom order. Changing the counts adds or removes outlets at the bottom.
+        <button id="pdu-order-reset" type="button" class="link-btn">Reset order</button>
+      </p>
       <p id="pdu-error" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button id="pdu-delete" type="button" class="btn btn-danger-ghost push-left">Delete PDU</button>
