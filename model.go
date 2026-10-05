@@ -37,7 +37,8 @@ type Component struct {
 	Color    string `json:"color"`
 	HeightU  int    `json:"heightU"`
 	NICs     int    `json:"nics"`
-	PSUs     int    `json:"psus"`
+	PSUs     int    `json:"psus"`    // PSUs that plug into a C13 outlet
+	PSUsC19  int    `json:"psusC19"` // PSUs that need a C19 outlet
 	PowerW   int    `json:"powerW"`
 }
 

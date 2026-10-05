@@ -201,6 +201,10 @@ func (v *validator) component(path string, c Component) {
 	v.intRange(path, "heightU", c.HeightU, 1, MaxRackU)
 	v.intRange(path, "nics", c.NICs, 0, MaxNICs)
 	v.intRange(path, "psus", c.PSUs, 0, MaxPSUs)
+	v.intRange(path, "psusC19", c.PSUsC19, 0, MaxPSUs)
+	if c.PSUs >= 0 && c.PSUsC19 >= 0 && c.PSUs+c.PSUsC19 > MaxPSUs {
+		v.addf(path, "psus and psusC19 together must be at most %d (got %d)", MaxPSUs, c.PSUs+c.PSUsC19)
+	}
 	v.intRange(path, "powerW", c.PowerW, 0, MaxPowerW)
 }
 

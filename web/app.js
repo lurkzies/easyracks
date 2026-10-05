@@ -99,7 +99,7 @@ const atRackLimit = () => app.state.racks.length >= maxRacks();
 const categoryColor = (id) => app.meta.categories.find((c) => c.id === id)?.color ?? '#4b5563';
 
 // Stands in for a placement whose component can't be found (e.g. presets not loaded yet).
-const UNKNOWN_COMPONENT = { name: 'Unknown component', category: 'other', color: '#4b5563', heightU: 1, nics: 0, psus: 0, powerW: 0 };
+const UNKNOWN_COMPONENT = { name: 'Unknown component', category: 'other', color: '#4b5563', heightU: 1, nics: 0, psus: 0, psusC19: 0, powerW: 0 };
 
 function findComponent(id) {
   return app.state.components.find((c) => c.id === id) ?? app.meta.presets.find((c) => c.id === id);
@@ -399,8 +399,28 @@ function showFormError(selector, message) {
   node.hidden = !message;
 }
 
+// A component's PSUs: psus plug into C13 outlets, psusC19 need C19 outlets.
+// Components saved before C19 PSUs existed have no psusC19.
+const c19Psus = (c) => Math.max(0, c.psusC19 ?? 0);
+const psuKinds = (c) => [...Array(Math.max(0, c.psus)).fill('c13'), ...Array(c19Psus(c)).fill('c19')];
+
+function psuSpec(c) {
+  if (!c19Psus(c)) return `${c.psus} PSU`;
+  return c.psus ? `${c.psus} C13 + ${c19Psus(c)} C19 PSU` : `${c19Psus(c)} C19 PSU`;
+}
+
 function specLine(c) {
-  return `${c.heightU}U · ${c.nics} NIC · ${c.psus} PSU · ${c.powerW.toLocaleString()} W`;
+  return `${c.heightU}U · ${c.nics} NIC · ${psuSpec(c)} · ${c.powerW.toLocaleString()} W`;
+}
+
+// psuIcons draws up to rows PSUs, C13s then C19s, and "+N" for the rest.
+function psuIcons(c, rows) {
+  const kinds = psuKinds(c);
+  return [
+    kinds.length > 0 && el('div', { class: 'psus', 'aria-hidden': 'true' },
+      kinds.slice(0, rows).map((k) => el('i', { class: `psu ${k}` }))),
+    kinds.length > rows && el('span', { class: 'more', 'aria-hidden': 'true' }, `+${kinds.length - rows}`),
+  ];
 }
 
 // inkFor picks black or white text, whichever contrasts more with the hex color.
@@ -535,7 +555,8 @@ function canvasBar() {
       : el('span', { class: 'rack-legend', 'aria-hidden': 'true' },
         el('span', {}, el('i', { class: 'nic' }), 'NIC'),
         rear && el('span', {}, el('i', { class: 'nic linked-sample' }), 'Linked'),
-        el('span', {}, el('i', { class: 'psu' }), 'PSU'),
+        el('span', {}, el('i', { class: 'psu' }), 'C13 PSU'),
+        el('span', {}, el('i', { class: 'psu c19' }), 'C19 PSU'),
         rear && el('span', {}, el('i', { class: 'outlet c13' }), 'C13'),
         rear && el('span', {}, el('i', { class: 'outlet c19' }), 'C19'),
       ),
@@ -570,18 +591,22 @@ function rackView(rack, index, racks) {
   );
 }
 
-// powerStats compares the PSUs in a rack with the outlets on its PDUs.
+// powerStats compares the PSUs in a rack with the outlets on its PDUs, by
+// outlet type: a C13 PSU needs a C13 outlet, and a C19 PSU a C19 outlet.
 function powerStats(rack) {
-  const psus = rack.placements.reduce((n, p) => n + Math.max(0, componentOf(p).psus), 0);
-  const c13 = rack.pdus.reduce((n, d) => n + d.c13, 0);
-  const c19 = rack.pdus.reduce((n, d) => n + d.c19, 0);
-  const outlets = c13 + c19;
+  const sum = (items, f) => items.reduce((n, x) => n + f(x), 0);
+  const psus13 = sum(rack.placements, (p) => Math.max(0, componentOf(p).psus));
+  const psus19 = sum(rack.placements, (p) => c19Psus(componentOf(p)));
+  const c13 = sum(rack.pdus, (d) => d.c13);
+  const c19 = sum(rack.pdus, (d) => d.c19);
   const parts = rack.pdus.length
     ? [plural(rack.pdus.length, 'PDU'), `${c13} C13 + ${c19} C19 outlets`]
     : ['No PDUs'];
+  const psus = psus19 ? `${psus13} C13 + ${psus19} C19 PSUs` : plural(psus13, 'PSU');
+  const short = [psus13 > c13 && `${psus13 - c13} C13`, psus19 > c19 && `${psus19 - c19} C19`].filter(Boolean);
   return el('p', { class: 'rack-stats' },
-    `${parts.join(' · ')} · ${plural(psus, 'PSU')}`,
-    psus > outlets && el('span', { class: 'stat-warn' }, ` · ${psus - outlets} short`));
+    `${parts.join(' · ')} · ${psus}`,
+    short.length > 0 && el('span', { class: 'stat-warn' }, ` · ${short.join(' and ')} short`));
 }
 
 function addRackTile() {
@@ -654,8 +679,6 @@ function rearUnit(rack, p, rowOf) {
   const c = componentOf(p);
   const top = Math.min(topOf(p), rack.heightU);
   const at = uRange(p.startU, top);
-  const psus = Math.max(0, c.psus);
-  const psuRows = Math.min(2 * c.heightU, 4);
   return el('div', {
     class: `${unitClass(c)} unit-rear`,
     role: 'group',
@@ -681,9 +704,7 @@ function rearUnit(rack, p, rowOf) {
       ),
       el('div', { class: 'unit-ports' },
         nicPorts(p, c),
-        psus > 0 && el('div', { class: 'psus', 'aria-hidden': 'true' },
-          Array.from({ length: Math.min(psus, psuRows) }, () => el('i', { class: 'psu' }))),
-        psus > psuRows && el('span', { class: 'more', 'aria-hidden': 'true' }, `+${psus - psuRows}`),
+        psuIcons(c, Math.min(2 * c.heightU, 4)),
       ),
     ),
   );
@@ -841,7 +862,6 @@ function unitFace(c, label) {
   const rows = Math.min(2 * c.heightU, 4);
   const nicCap = NICS_PER_ROW * rows;
   const nics = Math.max(0, c.nics);
-  const psus = Math.max(0, c.psus);
   return el('div', { class: 'unit-face' },
     el('div', { class: 'unit-text' },
       el('span', { class: 'unit-primary' }, label || c.name),
@@ -851,9 +871,7 @@ function unitFace(c, label) {
       nics > 0 && el('div', { class: 'nics', style: { gridTemplateColumns: `repeat(${Math.min(nics, NICS_PER_ROW)}, var(--port))` } },
         Array.from({ length: Math.min(nics, nicCap) }, () => el('i', { class: 'nic' }))),
       nics > nicCap && el('span', { class: 'more' }, `+${nics - nicCap}`),
-      psus > 0 && el('div', { class: 'psus' },
-        Array.from({ length: Math.min(psus, rows) }, () => el('i', { class: 'psu' }))),
-      psus > rows && el('span', { class: 'more' }, `+${psus - rows}`),
+      psuIcons(c, rows),
     ),
   );
 }
@@ -1093,7 +1111,7 @@ function moveRack(id, delta) {
 const componentForm = { mode: 'create', id: null, colorTouched: false };
 
 function openComponentDialog(mode = 'create', source = null) {
-  const c = source ?? { name: '', category: 'server', heightU: 1, nics: 2, psus: 2, powerW: 0 };
+  const c = source ?? { name: '', category: 'server', heightU: 1, nics: 2, psus: 2, psusC19: 0, powerW: 0 };
   componentForm.mode = mode;
   componentForm.id = mode === 'edit' ? c.id : null;
 
@@ -1106,6 +1124,7 @@ function openComponentDialog(mode = 'create', source = null) {
   $('#comp-height').max = limit('maxRackU', 60);
   $('#comp-nics').value = c.nics;
   $('#comp-psus').value = c.psus;
+  $('#comp-psus-c19').value = c19Psus(c);
   $('#comp-power').value = c.powerW;
 
   const titles = { create: 'Create component', edit: 'Edit component', duplicate: 'Duplicate component' };
@@ -1132,6 +1151,7 @@ function readComponentForm() {
     heightU: Number($('#comp-height').value),
     nics: Number($('#comp-nics').value),
     psus: Number($('#comp-psus').value),
+    psusC19: Number($('#comp-psus-c19').value),
     powerW: Number($('#comp-power').value),
   };
 }
@@ -1144,12 +1164,14 @@ function componentFormError(c) {
   const ranges = [
     ['Height', c.heightU, 1, limit('maxRackU', 60)],
     ['NICs', c.nics, 0, limit('maxNics', 1024)],
-    ['PSUs', c.psus, 0, limit('maxPsus', 32)],
+    ['C13 PSUs', c.psus, 0, limit('maxPsus', 32)],
+    ['C19 PSUs', c.psusC19, 0, limit('maxPsus', 32)],
     ['Power', c.powerW, 0, limit('maxPowerW', 100000)],
   ];
   for (const [label, n, min, max] of ranges) {
     if (!Number.isInteger(n) || n < min || n > max) return `${label} must be a whole number from ${min} to ${max}.`;
   }
+  if (c.psus + c.psusC19 > limit('maxPsus', 32)) return `A component can have up to ${limit('maxPsus', 32)} PSUs in all.`;
   if (componentForm.mode === 'edit') {
     const { id } = componentForm;
     for (const rack of app.state.racks) {
@@ -1168,7 +1190,7 @@ function renderComponentPreview() {
   const c = readComponentForm();
   const count = (n) => (Number.isInteger(n) && n > 0 ? n : 0);
   const heightU = Number.isInteger(c.heightU) && c.heightU > 0 ? c.heightU : 1;
-  const face = { ...c, name: c.name || 'Component name', heightU, nics: count(c.nics), psus: count(c.psus) };
+  const face = { ...c, name: c.name || 'Component name', heightU, nics: count(c.nics), psus: count(c.psus), psusC19: count(c.psusC19) };
   const rows = Math.min(heightU, 4);
   $('#comp-preview').replaceChildren(
     el('div', { class: unitClass(face), style: { ...unitColors(face), '--rows': String(rows) } }, unitFace(face, '')),

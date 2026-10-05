@@ -6,14 +6,14 @@ This is a prototype: working state is kept in the browser, and a Go backend serv
 
 ## Features
 
-- **Component library**: name, category, color, height (U), NIC count, PSU count and power draw. Built-in presets for common hardware, plus your own components (create, edit, duplicate, delete).
+- **Component library**: name, category, color, height (U), NIC count, PSUs (how many plug into C13 outlets and how many need C19 outlets) and power draw. Built-in presets for common hardware, plus your own components (create, edit, duplicate, delete).
 - **Racks**: up to 50 racks, each 1 to 60U, standing side by side on a common floor. Each rack can be renamed, resized, duplicated (with everything in it), moved left or right, or deleted. With more than one rack, a bar above them shows totals: Us used and free and power across all racks.
 - **Rack layout**: place components with the add button on any empty U, or drag them from the library onto a rack. Placed components show their NICs and PSUs, and each rack's header shows its Us used and free and total power.
 - **Drag and drop**: drag a placed component to move it, within its rack or into another one; a preview shows where it will land and turns red if it won't fit. Escape cancels a drag, and the canvas scrolls when you drag near its edge. On touch screens, press and hold to pick something up.
 - **Placement editing**: click a placed component to label it (e.g. a hostname), move it to another rack or U, or remove it. Overlaps and components that don't fit are refused with a reason.
 - **Rear view**: switch between **Front** and **Rear** in the bar above the racks. The rear view shows every NIC as its own port, the rack's side-mounted PDUs, and the network cables between ports. Placing and dragging work the same in both views.
 - **Network links**: in the rear view, click a free port, then the port at the other end, to link them (in the same rack or across racks; Escape cancels). Each port takes one cable. Click a linked port to see or remove its link. Cables can be hidden with **Show cables**. Removing a component removes its links, and a component's NICs can't be reduced below a linked port.
-- **PDUs**: vertical (0U) power strips on the left or right side of a rack, as seen from the rear, up to 3 per side. Each has an optional label, an optional custom color, and a number of C13 and C19 outlets (up to 64 of each). A PDU runs the full height of its rack with its outlets spread evenly down it, wrapping into extra columns when they don't fit in one. In the rear view, use the **+** beside a rack to add one, or click a PDU to edit or delete it. The rack's header compares its PSU count with its outlets.
+- **PDUs**: vertical (0U) power strips on the left or right side of a rack, as seen from the rear, up to 3 per side. Each has an optional label, an optional custom color, and a number of C13 and C19 outlets (up to 64 of each). A PDU runs the full height of its rack with its outlets spread evenly down it, wrapping into extra columns when they don't fit in one. In the rear view, use the **+** beside a rack to add one, or click a PDU to edit or delete it. The rack's header compares its PSUs with its outlets of each type and says how many are short.
 - **Outlet layout**: drag an outlet to another spot on its PDU (Escape cancels), or focus it and use the up and down arrow keys. Changing a PDU's outlet counts keeps the custom order, adding or removing outlets at the bottom; the PDU dialog can reset it to the default (C19s first).
 - **Import/export**: export the component list, any single rack, or the whole session as JSON. Imports are validated by the server before anything changes.
 - **Autosave**: work is saved in the browser (localStorage) and survives a reload.
@@ -71,7 +71,7 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
   "version": 3,
   "components": [
     { "id": "c_8f2a", "name": "Dell R750", "category": "server", "color": "#2563eb",
-      "heightU": 2, "nics": 4, "psus": 2, "powerW": 800 }
+      "heightU": 2, "nics": 4, "psus": 2, "psusC19": 0, "powerW": 800 }
   ],
   "racks": [
     {
@@ -93,6 +93,7 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 ```
 
 - U1 is the bottom of a rack. A component placed at `startU` occupies `startU` through `startU + heightU - 1`.
+- A component's `psus` are PSUs that plug into C13 outlets, and `psusC19` those that need C19 outlets. Files without `psusC19` treat every PSU as C13.
 - A **session** lists its racks in display order (left to right) under `racks`.
 - A **components** file holds your own components only.
 - A **rack** file holds one rack under `rack`, plus the definitions of every component it uses, so it can be imported on its own.

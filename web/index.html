@@ -118,7 +118,7 @@
           <input id="comp-color" class="input input-color" type="color">
         </label>
       </div>
-      <div class="field-row field-row-4">
+      <div class="field-row field-row-5">
         <label class="field">
           <span class="field-label">Height (U)</span>
           <input id="comp-height" class="input" type="number" min="1" max="60" step="1" required>
@@ -128,8 +128,12 @@
           <input id="comp-nics" class="input" type="number" min="0" step="1">
         </label>
         <label class="field">
-          <span class="field-label">PSUs</span>
+          <span class="field-label" title="PSUs that plug into a C13 outlet">C13 PSUs</span>
           <input id="comp-psus" class="input" type="number" min="0" step="1">
+        </label>
+        <label class="field">
+          <span class="field-label" title="PSUs that need a C19 outlet">C19 PSUs</span>
+          <input id="comp-psus-c19" class="input" type="number" min="0" step="1">
         </label>
         <label class="field">
           <span class="field-label">Power (W)</span>
