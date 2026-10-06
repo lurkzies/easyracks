@@ -306,8 +306,9 @@ const outletKey = (r) => `${r.pduId}#${r.index}`;
 const cordAtPsu = (r) => cordByPsu.get(psuKey(r));
 const cordAtOutlet = (r) => cordByOutlet.get(outletKey(r));
 const cordsOf = (ids) => app.state.powerLinks.filter((w) => ids.has(w.psu.placementId) || ids.has(w.outlet.pduId));
-const DEFAULT_CORD_COLOR = '#cbd5e1';
-const cordColor = (w) => locatePdu(w.outlet.pduId)?.d.color ?? DEFAULT_CORD_COLOR;
+const DEFAULT_CORD_COLOR = '#94a3b8'; // a darker gray than network cables
+// A cord takes its PDU's color, lightened if need be to show up on the dark rack.
+const cordColor = (w) => cableTone(locatePdu(w.outlet.pduId)?.d.color ?? DEFAULT_CORD_COLOR);
 
 function locatePdu(id) {
   for (const rack of app.state.racks) {
@@ -394,14 +395,9 @@ function hoverLink(id) {
   };
 }
 
-// Cable colors are picked from the link ID, so a cable keeps its color as others come and go.
-const CABLE_COLORS = ['#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#a78bfa', '#2dd4bf', '#f87171'];
-
-function cableColor(id) {
-  let h = 0;
-  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return CABLE_COLORS[h % CABLE_COLORS.length];
-}
+// Network cables are all one neutral color; only power cords are colored (by their PDU).
+const NETWORK_CABLE_COLOR = '#e2e8f0';
+const cableColor = () => NETWORK_CABLE_COLOR;
 
 // ---- PDUs ----
 // Vertical (0U) power strips on either side of a rack, as seen from the rear:
@@ -608,15 +604,41 @@ function psuIcons(c, rows) {
 
 // inkFor picks black or white text, whichever contrasts more with the hex color.
 function inkFor(hex) {
+  const rgb = hexRgb(hex);
+  if (!rgb) return '#ffffff';
+  const lum = luminance(rgb);
+  return (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) ? '#111827' : '#ffffff';
+}
+
+function hexRgb(hex) {
   const m = /^#([0-9a-f]{6})$/i.exec(hex ?? '');
-  if (!m) return '#ffffff';
+  if (!m) return null;
   const n = parseInt(m[1], 16);
-  const [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255].map((v) => {
+  return [n >> 16, (n >> 8) & 255, n & 255];
+}
+
+// luminance is a color's relative luminance, from 0 (black) to 1 (white).
+function luminance(rgb) {
+  const [r, g, b] = rgb.map((v) => {
     const s = v / 255;
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   });
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) ? '#111827' : '#ffffff';
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+// MIN_CABLE_LUMINANCE keeps cables clear of the dark rack (about 4:1 against it).
+const MIN_CABLE_LUMINANCE = 0.25;
+
+// cableTone mixes a color toward white, a step at a time, until it's light
+// enough to see as a cable on the dark rack, keeping its hue.
+function cableTone(hex) {
+  const rgb = hexRgb(hex);
+  if (!rgb) return hex;
+  for (let t = 0; t <= 1; t += 0.05) {
+    const mixed = rgb.map((v) => Math.round(v + (255 - v) * t));
+    if (luminance(mixed) >= MIN_CABLE_LUMINANCE) return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  }
+  return '#ffffff';
 }
 
 function scrollRackIntoView(id) {
@@ -708,10 +730,6 @@ function renderCanvas() {
   const { racks } = app.state;
   $('#canvas-empty').hidden = racks.length > 0;
   $('#rack-view').classList.toggle('rear', isRear());
-  $('#rack-view').classList.toggle('linking', Boolean(linking));
-  // While plugging in, the PSUs or outlets that would fit are picked out.
-  const kind = powering && (powering.psu?.kind ?? outletKind(powering.outlet));
-  $('#rack-view').dataset.pick = powering ? `${powering.psu ? 'outlet' : 'psu'}-${kind}` : '';
   $('#rack-view').replaceChildren(...(racks.length ? [
     canvasBar(),
     el('div', { class: 'rack-row' }, racks.map(rackView), addRackTile()),
@@ -752,12 +770,8 @@ function canvasBar() {
         pickingStatus(),
         el('button', { type: 'button', class: 'link-cancel', onclick: cancelLinking }, 'Cancel'))
       : el('span', { class: 'rack-legend', 'aria-hidden': 'true' },
-        el('span', {}, el('i', { class: 'nic' }), rear ? 'Copper' : 'Port'),
-        rear && el('span', {}, el('i', { class: 'nic fiber' }), 'Fiber'),
-        rear && el('span', {}, el('i', { class: 'nic uplink' }), 'Uplink'),
-        rear && el('span', {}, el('i', { class: 'nic oob' }), 'Mgmt'),
-        rear && el('span', {}, el('i', { class: 'nic oob-serial' }), 'Console'),
-        rear && el('span', {}, el('i', { class: 'nic linked-sample' }), 'Linked'),
+        el('span', {}, el('i', { class: 'nic' }), 'Port'),
+        rear && el('span', {}, el('i', { class: 'nic linked-sample' }), 'In use'),
         el('span', {}, el('i', { class: 'psu' }), 'C13 PSU'),
         el('span', {}, el('i', { class: 'psu c19' }), 'C19 PSU'),
         rear && el('span', {}, el('i', { class: 'outlet c13' }), 'C13'),
@@ -955,7 +969,6 @@ function portButton(p, c, port, g) {
     class: classes.filter(Boolean).join(' '),
     'data-end': endKey(end),
     'data-link-id': link?.id,
-    style: link ? { '--cable': cableColor(link.id) } : null,
     'aria-label': label,
     title: label,
     onclick: () => onPortClick(end),
@@ -989,7 +1002,6 @@ function psuButton(p, ref) {
     class: `psu psu-port ${ref.kind}${cord ? ' linked' : ''}${selected ? ' selected' : ''}`,
     'data-psu': psuKey(ref),
     'data-link-id': cord?.id,
-    style: cord ? { '--cable': cordColor(cord) } : null,
     'aria-label': label,
     title: label,
     onclick: () => onPsuClick(ref),
@@ -1061,7 +1073,6 @@ function outletButton(rack, d, name, kind, i, count) {
     'data-index': String(i),
     'data-outlet': outletKey(ref),
     'data-link-id': cord?.id,
-    style: cord ? { '--cable': cordColor(cord) } : null,
     title: `${what}\nClick to plug in a PSU · drag to move`,
     'aria-label': `${name}, ${what}. Enter plugs in a PSU; arrow keys move it.`,
     onclick: () => onOutletClick(ref),
@@ -1107,6 +1118,7 @@ function drawCables() {
     if (!a || !b) return;
     const sag = Math.min(90, 14 + Math.hypot(b.x - a.x, b.y - a.y) * 0.18);
     const d = `M${a.x},${a.y} C${a.x},${a.y + sag} ${b.x},${b.y + sag} ${b.x},${b.y}`;
+    // Each cable has a dark edge, so it shows on colored units and on the light canvas.
     svg.append(svgEl('g', { class: `cable ${kind}`, 'data-link-id': id, style: `--cable: ${color}` },
       svgEl('path', { class: 'cable-casing', d }),
       svgEl('path', { class: 'cable-wire', d }),
@@ -2591,14 +2603,7 @@ function activateWire() {
       node.classList.add('moving');
     }
   }
-  // Pick out what the cable could be dropped on.
-  const view = $('#rack-view');
-  if (w.fixed.type === 'port') view.classList.add('linking');
-  else {
-    const kind = w.fixed.ref.kind ?? outletKind(w.fixed.ref);
-    view.dataset.pick = `${w.fixed.type === 'psu' ? 'outlet' : 'psu'}-${kind}`;
-  }
-  const color = !w.item ? (w.fixed.type === 'port' ? '#93c5fd' : DEFAULT_CORD_COLOR)
+  const color = !w.item ? (w.fixed.type === 'port' ? NETWORK_CABLE_COLOR : DEFAULT_CORD_COLOR)
     : w.fixed.type === 'port' ? cableColor(w.item.id) : cordColor(w.item);
   w.casing = svgEl('path', { class: 'wire-casing' });
   w.core = svgEl('path', { class: 'wire-core' });

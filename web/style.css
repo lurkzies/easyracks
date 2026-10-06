@@ -30,6 +30,9 @@
   --slot-icon: rgb(255 255 255 / 0.26);
   --slot-hover: rgb(96 165 250 / 0.16);
   --slot-active: #93c5fd;
+  /* Rear-view ports, PSUs and outlets: free ones are dark, ones in use green, and hovered ones blue. */
+  --port-in-use: #4ade80;
+  --port-hover: #60a5fa;
   --pdu-body: #23272e;
   --pdu-edge: #3b414b;
   --pdu-ink: #b6bfcc;
@@ -451,11 +454,7 @@ h1, h2, h3 { margin: 0; }
 .rack-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .rack-legend .nic, .rack-legend .psu { background: var(--text-faint); box-shadow: none; }
 .rack-legend .psu.c19 { background: var(--surface-2); box-shadow: inset 0 0 0 1px #d97706; }
-.rack-legend .linked-sample { background: #38bdf8; }
-.rack-legend .nic.fiber { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--text-faint); }
-.rack-legend .nic.uplink { box-shadow: inset 0 2px 0 #38bdf8; }
-.rack-legend .nic.oob { background: #0d9488; }
-.rack-legend .nic.oob-serial { background: #7dd3fc; }
+.rack-legend .linked-sample { background: var(--port-in-use); }
 .rack-legend .outlet { background: var(--surface-2); border-color: var(--text-faint); }
 .rack-legend .outlet.c19 { border-color: #d97706; }
 
@@ -553,20 +552,22 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   cursor: pointer;
   touch-action: none;
 }
-.port:hover { box-shadow: inset 0 0 0 1px #fff; }
-/* Port kinds: copper ports are dark sockets, fiber ports have a silver SFP cage,
-   uplinks a blue top edge, and out-of-band ports a color of their own. */
-.port.fiber { background: #0f172a; box-shadow: inset 0 0 0 1px #cbd5e1; }
-.port.uplink { box-shadow: inset 0 2px 0 #38bdf8, inset 0 0 0 1px rgb(255 255 255 / 0.18); }
-.port.uplink.fiber { box-shadow: inset 0 2px 0 #38bdf8, inset 0 0 0 1px #cbd5e1; }
-.port.oob { background: #0d9488; }
-.port.oob-serial { background: #7dd3fc; }
-.port.linked { background: var(--cable); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35); }
-.port:focus-visible, .port.hot { outline: 2px solid #fff; outline-offset: 1px; }
+/* Three states for ports, PSUs and outlets alike: dark when free, green when in use,
+   and blue when hovered or focused (or when the other end of their cable is). */
+.port.linked, button.psu-port.linked, button.outlet.linked {
+  background: var(--port-in-use);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+button.outlet.linked { border-color: rgb(0 0 0 / 0.35); }
+.port:hover, .port:focus-visible, .port.hot,
+button.psu-port:hover, button.psu-port:focus-visible, button.psu-port.hot,
+button.outlet:hover, button.outlet:focus-visible, button.outlet.hot {
+  background: var(--port-hover);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35);
+  outline: none;
+}
 .port.selected { background: #fff; outline: 2px solid #60a5fa; outline-offset: 1px; animation: port-pulse 1s ease-in-out infinite alternate; }
 @keyframes port-pulse { to { outline-color: transparent; } }
-/* While a link is being made, free ports show they can be picked. */
-.linking .port:not(.linked, .selected) { box-shadow: inset 0 0 0 1px #93c5fd; }
 @container (max-width: 560px) {
   .ports { --port-w: 6px; gap: 1px; }
 }
@@ -575,21 +576,12 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
 .psu-ports { --psu-h: 7px; display: grid; grid-auto-flow: column; grid-auto-columns: auto; gap: 2px; }
 button.psu-port { width: 14px; height: var(--psu-h); padding: 0; border: 0; cursor: pointer; touch-action: none; }
 button.psu-port.c19 { width: 16px; }
-button.psu-port:hover { box-shadow: inset 0 0 0 1px #fff; }
-button.psu-port.linked, button.outlet.linked { background: var(--cable); }
-button.psu-port.linked { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35); }
-button.psu-port:focus-visible, button.psu-port.hot, button.outlet.hot { outline: 2px solid #fff; outline-offset: 1px; }
 button.psu-port.selected, button.outlet.selected {
   background: #fff;
   outline: 2px solid #60a5fa;
   outline-offset: 1px;
   animation: port-pulse 1s ease-in-out infinite alternate;
 }
-/* While plugging in, the free PSUs or outlets of the right type show they can be picked. */
-[data-pick="outlet-c13"] .outlet.c13:not(.linked, .selected),
-[data-pick="outlet-c19"] .outlet.c19:not(.linked, .selected),
-[data-pick="psu-c13"] .psu-port.c13:not(.linked, .selected),
-[data-pick="psu-c19"] .psu-port.c19:not(.linked, .selected) { outline: 1px solid #93c5fd; outline-offset: 1px; }
 
 /* PDUs stand beside the rack and span its full height, outlets spread evenly down them. */
 .rack-body { display: flex; gap: 6px; }
@@ -652,8 +644,6 @@ button.psu-port.selected, button.outlet.selected {
 .outlet.c13 { width: 11px; height: 7px; border-radius: 1px 1px 3px 3px; }
 .outlet.c19 { width: 14px; height: 9px; border-radius: 2px; border-color: #d97706; }
 button.outlet { padding: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
-button.outlet:hover { border-color: #fff; }
-button.outlet:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
 button.outlet.lifted { outline: 2px solid #93c5fd; outline-offset: 1px; transform: scale(1.3); }
 .pdu-add {
   justify-content: center;
@@ -674,13 +664,16 @@ button.outlet.lifted { outline: 2px solid #93c5fd; outline-offset: 1px; transfor
   overflow: visible;
   pointer-events: none;
 }
+/* Cables: a dark edge around the wire. */
+.cable {
+  --wire: 2.5px;
+  --edge: 1.5px;
+}
+.cable.power { --wire: 3px; }
+.cable.hot { --wire: 4px; }
 .cable path { fill: none; stroke-linecap: round; }
-.cable-casing { stroke: rgb(0 0 0 / 0.5); stroke-width: 4; }
-.cable-wire { stroke: var(--cable); stroke-width: 2; }
-.cable.power .cable-casing { stroke-width: 5; }
-.cable.power .cable-wire { stroke-width: 3; }
-.cable.hot .cable-casing { stroke-width: 6; }
-.cable.hot .cable-wire { stroke-width: 3.5; }
+.cable-casing { stroke: rgb(8 10 14 / 0.9); stroke-width: calc(var(--wire) + 2 * var(--edge)); }
+.cable-wire { stroke: var(--cable); stroke-width: var(--wire); }
 .cables:has(.hot) .cable:not(.hot) { opacity: 0.2; }
 .cable.moving { visibility: hidden; }
 
