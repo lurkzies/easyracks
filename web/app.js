@@ -327,16 +327,22 @@ const linksOf = (placementIds) => app.state.links.filter((l) => placementIds.has
 function indexLinks() {
   linkByEnd = new Map();
   for (const l of app.state.links) {
-    linkByEnd.set(endKey(l.a), l);
-    linkByEnd.set(endKey(l.b), l);
+    for (const e of [l.a, l.b]) if (!isOutside(e)) linkByEnd.set(endKey(e), l);
   }
-  cordByPsu = new Map(app.state.powerLinks.map((w) => [psuKey(w.psu), w]));
-  cordByOutlet = new Map(app.state.powerLinks.map((w) => [outletKey(w.outlet), w]));
+  const cords = app.state.powerLinks;
+  cordByPsu = new Map(cords.filter((w) => !isOutside(w.psu)).map((w) => [psuKey(w.psu), w]));
+  cordByOutlet = new Map(cords.filter((w) => !isOutside(w.outlet)).map((w) => [outletKey(w.outlet), w]));
 }
+
+// An end of a link or power cord can be { external: 'ISP handoff' }: text
+// naming something outside the plan. At most one end of each can be.
+const isOutside = (e) => typeof e?.external === 'string' && e.external.trim() !== '';
+const outsideName = (e) => `"${e.external}" (outside the plan)`;
 
 // endName describes a port, e.g. "web-01 (Dell R750) port 2" or "web-01 (Dell R750) iDRAC",
 // naming the rack when there's more than one.
 function endName(e) {
+  if (isOutside(e)) return outsideName(e);
   const found = locatePlacement(e.placementId);
   if (!found) return `port ${e.port}`;
   const inRack = app.state.racks.length > 1 ? ` in ${found.rack.name}` : '';
@@ -368,6 +374,7 @@ function linkNotes(a, b) {
 // isn't known (e.g. presets failed to load) keeps its links, since its port
 // count can't be checked.
 function endExists(e, placements) {
+  if (isOutside(e)) return true;
   const p = placements.get(e?.placementId);
   if (!p || !Number.isInteger(e.port) || e.port < 1) return false;
   const c = findComponent(p.componentId);
@@ -377,7 +384,8 @@ function endExists(e, placements) {
 // linksAmong keeps the links whose NICs all exist in racks.
 function linksAmong(links, racks) {
   const placements = new Map(racks.flatMap((r) => r.placements).map((p) => [p.id, p]));
-  return links.filter((l) => endExists(l.a, placements) && endExists(l.b, placements));
+  return links.filter((l) => endExists(l.a, placements) && endExists(l.b, placements)
+    && !(isOutside(l.a) && isOutside(l.b)));
 }
 
 function pruneLinks(s) {
@@ -443,13 +451,20 @@ function outletKindIn(r, pdus) {
 }
 
 // cordsAmong keeps the cords whose PSU and outlet exist in racks and match.
+// An end outside the plan matches anything.
 function cordsAmong(cords, racks) {
   const { placements, pdus } = rackContents(racks);
-  return cords.filter((w) => psuExists(w.psu, placements) && outletKindIn(w.outlet, pdus) === w.psu.kind);
+  return cords.filter((w) => {
+    if (isOutside(w.psu) && isOutside(w.outlet)) return false;
+    if (isOutside(w.outlet)) return psuExists(w.psu, placements);
+    const kind = outletKindIn(w.outlet, pdus);
+    return kind !== undefined && (isOutside(w.psu) || (psuExists(w.psu, placements) && kind === w.psu.kind));
+  });
 }
 
 // psuName describes a PSU, e.g. "web-01 (Dell R750) C13 PSU 2".
 function psuName(r) {
+  if (isOutside(r)) return outsideName(r);
   const found = locatePlacement(r.placementId);
   const psu = `${r.kind.toUpperCase()} PSU ${r.index}`;
   if (!found) return psu;
@@ -459,10 +474,11 @@ function psuName(r) {
 
 // outletName describes an outlet, e.g. "Left PDU 1 outlet 3 (C13)".
 function outletName(r) {
+  if (isOutside(r)) return outsideName(r);
   const found = locatePdu(r.pduId);
   if (!found) return `outlet ${r.index}`;
   const inRack = app.state.racks.length > 1 ? ` in ${found.rack.name}` : '';
-  return `${pduName(found.rack, found.d)} outlet ${r.index} (${outletKind(r)?.toUpperCase()})${inRack}`;
+  return `${pduName(found.rack, found.d)} outlet ${outletNumber(found.d, r.index)} (${outletKind(r)?.toUpperCase()})${inRack}`;
 }
 
 // matchOutlets maps each position in from (an outlet order) to the position
@@ -537,6 +553,13 @@ function fitOutlets(order, c13, c19) {
   return out;
 }
 
+// outletNumber is the number an outlet at position index (from 1, counting
+// from the top) goes by: the same, or counted from the bottom if the PDU
+// numbers its outlets descending.
+function outletNumber(d, index) {
+  return d?.numbering === 'descending' ? d.c13 + d.c19 - index + 1 : index;
+}
+
 function pduSpec(d) {
   return [d.c13 && `${d.c13} × C13`, d.c19 && `${d.c19} × C19`].filter(Boolean).join(' · ');
 }
@@ -565,7 +588,8 @@ function uniqueRackName(name) {
 function copyRack(rack, name = rack.name, links = [], cords = []) {
   const ids = new Map(rack.placements.map((p) => [p.id, newId('p')]));
   const pduIds = new Map((rack.pdus ?? []).map((d) => [d.id, newId('d')]));
-  const remap = (e) => ({ placementId: ids.get(e.placementId), port: e.port });
+  const remap = (e) => (isOutside(e) ? { ...e } : { placementId: ids.get(e.placementId), port: e.port });
+  const inRack = (e) => isOutside(e) || ids.has(e.placementId);
   return {
     rack: {
       id: newId('r'),
@@ -575,14 +599,14 @@ function copyRack(rack, name = rack.name, links = [], cords = []) {
       pdus: (rack.pdus ?? []).map((d) => ({ ...d, id: pduIds.get(d.id) })),
     },
     links: links
-      .filter((l) => ids.has(l.a.placementId) && ids.has(l.b.placementId))
+      .filter((l) => inRack(l.a) && inRack(l.b))
       .map((l) => ({ id: newId('l'), a: remap(l.a), b: remap(l.b) })),
     powerLinks: cords
-      .filter((w) => ids.has(w.psu.placementId) && pduIds.has(w.outlet.pduId))
+      .filter((w) => inRack(w.psu) && (isOutside(w.outlet) || pduIds.has(w.outlet.pduId)))
       .map((w) => ({
         id: newId('w'),
-        psu: { ...w.psu, placementId: ids.get(w.psu.placementId) },
-        outlet: { ...w.outlet, pduId: pduIds.get(w.outlet.pduId) },
+        psu: isOutside(w.psu) ? { ...w.psu } : { ...w.psu, placementId: ids.get(w.psu.placementId) },
+        outlet: isOutside(w.outlet) ? { ...w.outlet } : { ...w.outlet, pduId: pduIds.get(w.outlet.pduId) },
       })),
   };
 }
@@ -1135,6 +1159,7 @@ function pduSide(rack, side) {
 
 const U_PX = 26; // matches --u in style.css
 const OUTLET_PITCH_PX = 12; // the tallest outlet (C19) plus a little air
+const NUMBERED_PITCH_PX = 21; // the same, plus room for its number above it
 
 // pduStrip draws a PDU running the full height of its rack, with its outlets
 // spread evenly down it. When they don't fit in one column they wrap into
@@ -1142,12 +1167,13 @@ const OUTLET_PITCH_PX = 12; // the tallest outlet (C19) plus a little air
 function pduStrip(rack, d) {
   const name = pduName(rack, d);
   const order = pduOutlets(d);
-  const room = Math.max(rack.heightU * U_PX - 56, OUTLET_PITCH_PX); // less the name
-  const cols = Math.ceil(order.length * OUTLET_PITCH_PX / room);
+  const pitch = d.hideNumbers ? OUTLET_PITCH_PX : NUMBERED_PITCH_PX;
+  const room = Math.max(rack.heightU * U_PX - 56, pitch); // less the name
+  const cols = Math.ceil(order.length * pitch / room);
   const rows = Math.ceil(order.length / cols);
   const edit = () => openPduDialog(rack.id, d.id);
   return el('div', {
-    class: d.color ? 'pdu pdu-custom' : 'pdu',
+    class: ['pdu', d.color && 'pdu-custom', !d.hideNumbers && 'numbered'].filter(Boolean).join(' '),
     role: 'group',
     'data-pdu-id': d.id,
     'aria-label': `${name}, ${pduSpec(d)}`,
@@ -1163,7 +1189,11 @@ function pduStrip(rack, d) {
       'aria-label': `${name}, ${pduSpec(d)}. Edit PDU.`,
       onclick: edit,
     }, name),
-    el('div', { class: 'outlets', style: { gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` } },
+    el('div', {
+      class: 'outlets',
+      'data-numbering': d.numbering === 'descending' ? 'descending' : 'ascending',
+      style: { gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` },
+    },
       order.map((kind, i) => outletButton(rack, d, name, kind, i, order.length))),
   );
 }
@@ -1173,12 +1203,13 @@ function outletButton(rack, d, name, kind, i, count) {
   const cord = cordAtOutlet(ref);
   const selected = powering?.outlet && outletKey(powering.outlet) === outletKey(ref);
   const state = cord ? `powering ${psuName(cord.psu)}` : selected ? 'selected, pick a PSU' : 'free';
-  const what = `${kind.toUpperCase()} outlet ${i + 1} of ${count}, ${state}`;
+  const what = `${kind.toUpperCase()} outlet ${outletNumber(d, i + 1)} of ${count}, ${state}`;
   return el('button', {
     type: 'button',
     class: `outlet ${kind}${cord ? ' linked' : ''}${selected ? ' selected' : ''}`,
     'data-kind': kind,
     'data-index': String(i),
+    'data-num': String(outletNumber(d, i + 1)),
     'data-outlet': outletKey(ref),
     'data-link-id': cord?.id,
     title: `${what}\nClick to plug in a PSU · drag to move`,
@@ -1873,7 +1904,7 @@ function updatePlacementHint() {
   $('#placement-hint').textContent = `${occupies}Free bottom positions for this ${h}U unit${inRack}: ${spots}.`;
 }
 
-function onPlacementSubmit(e) {
+async function onPlacementSubmit(e) {
   e.preventDefault();
   const { p } = locatePlacement(placementId);
   const target = rackById($('#placement-rack').value);
@@ -1883,7 +1914,7 @@ function onPlacementSubmit(e) {
     : 'The position must be a whole number.';
   showFormError('#placement-error', error);
   if (error) return;
-  const plan = checkConnections('#placement-error');
+  const plan = await confirmConnections('#placement-error');
   if (!plan) return;
   $('#placement-dialog').close();
   batch(() => {
@@ -2019,6 +2050,7 @@ function showLinkDialog(title, color, ends, remove, notes = []) {
 function openLinkDialog(id) {
   const link = app.state.links.find((l) => l.id === id);
   const describe = (e) => {
+    if (isOutside(e)) return [e.external, 'Outside the plan'];
     const { rack, p } = locatePlacement(e.placementId);
     const c = componentOf(p);
     const kind = portKind(portSpecs(c)[e.port] ?? {});
@@ -2034,13 +2066,18 @@ function openLinkDialog(id) {
 
 function openCordDialog(id) {
   const cord = app.state.powerLinks.find((w) => w.id === id);
-  const { rack, p } = locatePlacement(cord.psu.placementId);
-  const { rack: pduRack, d } = locatePdu(cord.outlet.pduId);
-  const kind = cord.psu.kind.toUpperCase();
-  showLinkDialog('Power cord', cordColor(cord), [
-    [`${placementName(p)} · ${kind} PSU ${cord.psu.index}`, `${rack.name}, ${uRange(p.startU, topOf(p))}`],
-    [`${pduName(pduRack, d)} · outlet ${cord.outlet.index} (${kind})`, `${pduRack.name}, ${d.side} side`],
-  ], () => {
+  const kind = (isOutside(cord.psu) ? outletKind(cord.outlet) : cord.psu.kind).toUpperCase();
+  const psuEnd = () => {
+    if (isOutside(cord.psu)) return [cord.psu.external, 'Outside the plan'];
+    const { rack, p } = locatePlacement(cord.psu.placementId);
+    return [`${placementName(p)} · ${kind} PSU ${cord.psu.index}`, `${rack.name}, ${uRange(p.startU, topOf(p))}`];
+  };
+  const outletEnd = () => {
+    if (isOutside(cord.outlet)) return [cord.outlet.external, 'Outside the plan'];
+    const { rack, d } = locatePdu(cord.outlet.pduId);
+    return [`${pduName(rack, d)} · outlet ${outletNumber(d, cord.outlet.index)} (${kind})`, `${rack.name}, ${d.side} side`];
+  };
+  showLinkDialog('Power cord', cordColor(cord), [psuEnd(), outletEnd()], () => {
     update((s) => {
       s.powerLinks = s.powerLinks.filter((w) => w.id !== id);
     });
@@ -2088,7 +2125,7 @@ function pduRef(rack, d) {
 
 const portRef = (p, port) => `${unitRef(p)} · ${portName(componentOf(p), port)}`;
 const psuRef = (p, r) => `${unitRef(p)} · ${r.kind.toUpperCase()} PSU ${r.index}`;
-const outletRef = (rack, d, index) => `${pduRef(rack, d)} · outlet ${index}`;
+const outletRef = (rack, d, index) => `${pduRef(rack, d)} · outlet ${outletNumber(d, index)}`;
 
 // Everything a connection can reach, by type, each { text, ref }: network
 // ports ('port'), PSUs ('psu-c13', 'psu-c19') and outlets ('outlet-c13', 'outlet-c19').
@@ -2191,7 +2228,9 @@ function toggleAllConnections() {
 
 // planConnections works out the links and power cords after the edits, or
 // the first problem. Each changed interface loses what it was connected to,
-// then gets what its text names, if that's free.
+// then gets what its text names, if that's free. Text that names nothing in
+// the plan connects it to something outside the plan; those are listed in
+// outside, for the dialog to confirm.
 function planConnections() {
   let links = app.state.links;
   let cords = app.state.powerLinks;
@@ -2206,6 +2245,7 @@ function planConnections() {
     conn.selected = i.key;
     return { error: `${i.name}: ${message}`, key: i.key };
   };
+  const outside = [];
   for (const i of changed) {
     const text = conn.draft.get(i.key);
     if (!normText(text)) continue;
@@ -2214,7 +2254,15 @@ function planConnections() {
       const other = Object.values(conn.targets).flat().find((t) => normText(t.text) === normText(text));
       const want = { port: 'a network port', 'outlet-c13': 'a C13 outlet', 'outlet-c19': 'a C19 outlet',
         'psu-c13': 'a C13 PSU', 'psu-c19': 'a C19 PSU' }[i.list];
-      return fail(i, other ? `${text.trim()} isn't ${want}.` : `there's no "${text.trim()}". Pick ${want} from the suggestions.`);
+      if (other) return fail(i, `${text.trim()} isn't ${want}.`);
+      const maxLen = limit('maxNameLen', 100);
+      if (text.trim().length > maxLen) return fail(i, `keep it under ${maxLen} characters.`);
+      const there = { external: text.trim().replace(/\s+/g, ' ') };
+      outside.push({ item: i, text: there.external });
+      if (i.list === 'port') links = [...links, { id: newId('l'), a: i.end, b: there }];
+      else if (i.end.kind) cords = [...cords, { id: newId('w'), psu: i.end, outlet: there }];
+      else cords = [...cords, { id: newId('w'), psu: there, outlet: i.end }];
+      continue;
     }
     const t = match.ref;
     if (i.list === 'port') {
@@ -2232,7 +2280,7 @@ function planConnections() {
       cords = [...cords, { id: newId('w'), psu: t, outlet: i.end }];
     }
   }
-  return { links, powerLinks: cords, count: changed.length };
+  return { links, powerLinks: cords, count: changed.length, outside };
 }
 
 // checkConnections plans the edits, showing the first problem in errorSelector
@@ -2249,6 +2297,29 @@ function checkConnections(errorSelector) {
     return null;
   }
   return plan;
+}
+
+// confirmConnections checks the edits like checkConnections, then asks before
+// saving any that name nothing in the plan. It resolves to the plan, or null.
+async function confirmConnections(errorSelector) {
+  const plan = checkConnections(errorSelector);
+  if (!plan?.outside?.length) return plan;
+  const [first] = plan.outside;
+  const many = plan.outside.length > 1;
+  const ok = await confirmDialog({
+    title: many ? 'These aren\'t in the plan' : 'That isn\'t in the plan',
+    message: many
+      ? `These don't match any port, PSU or outlet in the plan: ${plan.outside.map((o) => `${o.item.name} to "${o.text}"`).join('; ')}. `
+        + 'Save them as connections to things outside the plan?'
+      : `${first.item.name}: "${first.text}" doesn't match any port, PSU or outlet in the plan. `
+        + 'Save it as a connection to something outside the plan?',
+    confirmLabel: 'Save anyway',
+  });
+  if (ok) return plan;
+  conn.selected = first.item.key;
+  renderConnections();
+  conn.root.querySelector(`input[data-key="${CSS.escape(first.item.key)}"]`)?.focus();
+  return null;
 }
 
 function applyConnections(plan, what) {
@@ -2268,36 +2339,38 @@ function placementConnections(p) {
     const end = { placementId: p.id, port: i + 1 };
     const link = linkAt(end);
     const other = link && otherEnd(link, end);
-    const found = other && locatePlacement(other.placementId);
+    const found = other && !isOutside(other) && locatePlacement(other.placementId);
     return {
       key: `port-${end.port}`, group: 'Network ports', name: portName(c, end.port).replace(/^port/, 'Port'), detail: portKind(g),
-      current: found ? portRef(found.p, other.port) : '', list: 'port', end,
+      current: found ? portRef(found.p, other.port) : isOutside(other) ? other.external : '', list: 'port', end,
     };
   });
   const n = { c13: 0, c19: 0 };
   const psus = psuKinds(c).map((kind) => {
     const end = { placementId: p.id, kind, index: ++n[kind] };
     const cord = cordAtPsu(end);
-    const pdu = cord && locatePdu(cord.outlet.pduId);
+    const pdu = cord && !isOutside(cord.outlet) && locatePdu(cord.outlet.pduId);
     return {
       key: `psu-${kind}-${end.index}`, group: 'PSUs', name: `${kind.toUpperCase()} PSU ${end.index}`, detail: '',
-      current: pdu ? outletRef(pdu.rack, pdu.d, cord.outlet.index) : '', list: `outlet-${kind}`, end,
+      current: pdu ? outletRef(pdu.rack, pdu.d, cord.outlet.index) : isOutside(cord?.outlet) ? cord.outlet.external : '',
+      list: `outlet-${kind}`, end,
     };
   });
   return [...ports, ...psus];
 }
 
-// pduConnections lists a PDU's outlets.
+// pduConnections lists a PDU's outlets, in number order.
 function pduConnections(d) {
   return pduOutlets(d).map((kind, i) => {
     const end = { pduId: d.id, index: i + 1 };
     const cord = cordAtOutlet(end);
-    const unit = cord && locatePlacement(cord.psu.placementId);
+    const unit = cord && !isOutside(cord.psu) && locatePlacement(cord.psu.placementId);
+    const number = outletNumber(d, end.index);
     return {
-      key: `outlet-${end.index}`, group: 'Outlets', name: `Outlet ${end.index}`, detail: kind.toUpperCase(),
-      current: unit ? psuRef(unit.p, cord.psu) : '', list: `psu-${kind}`, end,
+      key: `outlet-${end.index}`, group: 'Outlets', name: `Outlet ${number}`, detail: kind.toUpperCase(), number,
+      current: unit ? psuRef(unit.p, cord.psu) : isOutside(cord?.psu) ? cord.psu.external : '', list: `psu-${kind}`, end,
     };
-  });
+  }).sort((a, b) => a.number - b.number);
 }
 
 // A target is offered when it's free, or already connected to the unit or PDU being edited.
@@ -2323,8 +2396,13 @@ const pduForm = { rackId: null, pduId: null, color: null, resetOrder: false };
 function openPduDialog(rackId, pduId, side = 'left') {
   const rack = rackById(rackId);
   const d = rack.pdus.find((x) => x.id === pduId);
-  Object.assign(pduForm, { rackId, pduId, color: d?.color ?? null, resetOrder: false });
+  Object.assign(pduForm, {
+    rackId, pduId, color: d?.color ?? null, resetOrder: false,
+    numbering: d?.numbering === 'descending' ? 'descending' : 'ascending',
+  });
   syncPduColor();
+  syncPduNumbering();
+  $('#pdu-show-numbers').checked = !d?.hideNumbers; // numbers show unless turned off
   $('#pdu-order-note').hidden = !d?.outlets;
   $('#pdu-title').textContent = d ? `Edit ${pduName(rack, d)}` : 'Add PDU';
   $('#pdu-sub').textContent = `${rack.name} · mounted vertically on the side, taking no rack units.`;
@@ -2346,6 +2424,16 @@ function openPduDialog(rackId, pduId, side = 'left') {
   $('#pdu-label').focus();
 }
 
+// syncPduNumbering shows the chosen numbering direction.
+function syncPduNumbering() {
+  for (const b of document.querySelectorAll('#pdu-form [data-numbering]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.numbering === pduForm.numbering));
+  }
+  $('#pdu-numbering-hint').textContent = pduForm.numbering === 'descending'
+    ? 'Outlet 1 is at the bottom, counting up toward the top.'
+    : 'Outlet 1 is at the top, counting up toward the bottom.';
+}
+
 // syncPduColor shows the chosen color, or the default one, in the picker.
 function syncPduColor() {
   $('#pdu-color').value = pduForm.color ?? DEFAULT_PDU_COLOR;
@@ -2364,7 +2452,7 @@ function pduFormError(rack, d) {
   return '';
 }
 
-function onPduSubmit(e) {
+async function onPduSubmit(e) {
   e.preventDefault();
   const rack = rackById(pduForm.rackId);
   const data = {
@@ -2376,7 +2464,7 @@ function onPduSubmit(e) {
   const error = pduFormError(rack, data);
   showFormError('#pdu-error', error);
   if (error) return;
-  const plan = checkConnections('#pdu-error');
+  const plan = await confirmConnections('#pdu-error');
   if (!plan) return;
 
   const existing = rack.pdus.find((x) => x.id === pduForm.pduId);
@@ -2394,6 +2482,8 @@ function savePdu(rack, existing, data, plan) {
     ...(label && { label }),
     ...(pduForm.color && { color: pduForm.color }),
     ...(custom && { outlets }),
+    ...(pduForm.numbering === 'descending' && { numbering: 'descending' }),
+    ...(!$('#pdu-show-numbers').checked && { hideNumbers: true }),
   };
   update((s) => {
     if (!existing) {
@@ -2404,6 +2494,8 @@ function savePdu(rack, existing, data, plan) {
     delete existing.label;
     delete existing.color;
     delete existing.outlets;
+    delete existing.numbering;
+    delete existing.hideNumbers;
     if (existing.side !== fields.side) {
       // Moving sides: it goes on the outside of its new side.
       rack.pdus = [...rack.pdus.filter((x) => x !== existing), Object.assign(existing, fields)];
@@ -2520,6 +2612,12 @@ function onOutletDragMove(e) {
   if (nearest === od.node) return;
   const ahead = outlets.indexOf(nearest) > outlets.indexOf(od.node);
   nearest[ahead ? 'after' : 'before'](od.node);
+  // Numbers go with positions, not outlets.
+  const all = [...od.grid.children];
+  const descending = od.grid.dataset.numbering === 'descending';
+  all.forEach((n, j) => {
+    n.dataset.num = String(descending ? all.length - j : j + 1);
+  });
 }
 
 function onOutletDragEnd(e) {
@@ -2534,8 +2632,10 @@ function onOutletDragEnd(e) {
   }
   const from = [...od.grid.children].map((n) => Number(n.dataset.index));
   const to = [...od.grid.children].indexOf(od.node);
+  const d = rackById(od.rackId).pdus.find((x) => x.id === od.pduId);
+  const [was, now] = [outletNumber(d, od.from + 1), outletNumber(d, to + 1)];
   if (setOutlets(od.rackId, od.pduId, from)) {
-    toast(`Moved ${od.node.dataset.kind.toUpperCase()} outlet ${od.from + 1} to position ${to + 1}.`);
+    toast(`Moved ${od.node.dataset.kind.toUpperCase()} outlet ${was} to outlet ${now}.`);
   } else render();
 }
 
@@ -2627,7 +2727,7 @@ function planWire(w, t) {
   if (t.type !== want) {
     return { problem: want === 'outlet' ? 'A PSU plugs into a PDU outlet.' : 'An outlet powers a PSU.' };
   }
-  if ((t.ref.kind ?? outletKind(t.ref)) !== kind) {
+  if (kind && (t.ref.kind ?? outletKind(t.ref)) !== kind) {
     return { problem: `A ${kind.toUpperCase()} ${fixed.type === 'psu' ? 'PSU needs a' : 'outlet takes a'} ${kind.toUpperCase()} ${want === 'outlet' ? 'outlet' : 'PSU'}.` };
   }
   const taken = connectionAt(t);
@@ -3297,6 +3397,12 @@ function wireEvents() {
     pduForm.color = $('#pdu-color').value.toLowerCase();
     syncPduColor();
   });
+  for (const b of document.querySelectorAll('#pdu-form [data-numbering]')) {
+    b.addEventListener('click', () => {
+      pduForm.numbering = b.dataset.numbering;
+      syncPduNumbering();
+    });
+  }
   $('#pdu-color-default').addEventListener('click', () => {
     pduForm.color = null;
     syncPduColor();

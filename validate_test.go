@@ -200,6 +200,13 @@ func TestValidate(t *testing.T) {
 		{"link to itself", withLinks(link("l1", "p1", 2, "p1", 2)), "both ends are the same port"},
 		{"port linked twice", withLinks(link("l1", "p1", 1, "p2", 1), link("l2", "p2", 2, "p1", 1)), `links[1]: port 1 of placement "p1" is already linked by links[0]`},
 		{"duplicate link id", withLinks(link("l1", "p1", 1, "p2", 1), link("l1", "p1", 2, "p2", 2)), `links[1]: duplicate id "l1"`},
+		{"link to something outside the plan", withLinks(Link{ID: "l1", A: LinkEnd{PlacementID: "p1", Port: 1}, B: LinkEnd{External: "ISP handoff"}}), ""},
+		{"link with both ends outside the plan", withLinks(Link{ID: "l1", A: LinkEnd{External: "ISP"}, B: LinkEnd{External: "Room 2"}}),
+			"links[0]: at least one end must be a port in the plan"},
+		{"link end that's both a port and text", withLinks(Link{ID: "l1", A: LinkEnd{PlacementID: "p1", Port: 1}, B: LinkEnd{PlacementID: "p2", Port: 1, External: "ISP"}}),
+			"links[0].b: an end is either in the plan or external text, not both"},
+		{"external text too long", withLinks(Link{ID: "l1", A: LinkEnd{PlacementID: "p1", Port: 1}, B: LinkEnd{External: strings.Repeat("x", MaxNameLen+1)}}),
+			"external is longer than 100 characters"},
 		{"links in a components file", func(f *File) {
 			f.Type, f.Racks = TypeComponents, nil
 			f.Links = []Link{link("l1", "p1", 1, "p1", 2)}
@@ -229,6 +236,10 @@ func TestValidate(t *testing.T) {
 			f.Type, f.Racks = TypeComponents, nil
 			f.PowerLinks = []PowerLink{power("w1", "p1", "c13", 1, "d1", 1)}
 		}, "cannot contain links"},
+		{"PSU plugged into something outside the plan", withPower(PowerLink{ID: "w1", PSU: PSURef{PlacementID: "p1", Kind: "c19", Index: 1}, Outlet: OutletRef{External: "UPS 3"}}), ""},
+		{"outlet powering something outside the plan", withPower(PowerLink{ID: "w1", PSU: PSURef{External: "Monitor"}, Outlet: OutletRef{PDUID: "d1", Index: 2}}), ""},
+		{"power cord with both ends outside the plan", withPower(PowerLink{ID: "w1", PSU: PSURef{External: "Monitor"}, Outlet: OutletRef{External: "Wall"}}),
+			"powerLinks[0]: at least one end must be in the plan"},
 		{"default outlet order puts C19s first", func(f *File) {
 			withPower(power("w1", "p1", "c19", 1, "d1", 1))(f)
 			f.Racks[0].PDUs[0].Outlets = nil
@@ -243,6 +254,8 @@ func TestValidate(t *testing.T) {
 		{"too many C13 outlets", withPDUs(pdu("d1", "left", 65, 0)), "c13 must be between 0 and 64"},
 		{"negative C19 outlets", withPDUs(pdu("d1", "right", 4, -1)), "c19 must be between 0 and 64"},
 		{"PDU color", withPDUs(PDU{ID: "d1", Side: "left", C13: 1, Color: "#c0ffee"}), ""},
+		{"descending outlet numbers", withPDUs(PDU{ID: "d1", Side: "left", C13: 4, Numbering: "descending", HideNumbers: true}), ""},
+		{"unknown outlet numbering", withPDUs(PDU{ID: "d1", Side: "left", C13: 4, Numbering: "sideways"}), `numbering must be "ascending" or "descending" (got "sideways")`},
 		{"bad PDU color", withPDUs(PDU{ID: "d1", Side: "left", C13: 1, Color: "red"}), `color "red" must be a hex color`},
 		{"outlet order", withPDUs(PDU{ID: "d1", Side: "left", C13: 2, C19: 1, Outlets: []string{"c13", "c19", "c13"}}), ""},
 		{"outlet order missing one", withPDUs(PDU{ID: "d1", Side: "left", C13: 2, C19: 1, Outlets: []string{"c13", "c19"}}),
@@ -324,7 +337,7 @@ func TestValidateNormalizes(t *testing.T) {
 		Rack{ID: "r1", Name: " R ", HeightU: 10, Placements: []Placement{
 			{ID: "p2", ComponentID: "c1", StartU: 5},
 			{ID: "p1", ComponentID: " c1", StartU: 2, Label: " web-01 "},
-		}, PDUs: []PDU{{ID: " d1 ", Side: " Left ", Label: " A1 ", Color: " #ABCDEF", C13: 1, C19: 1, Outlets: []string{" C19", "c13 "}}}},
+		}, PDUs: []PDU{{ID: " d1 ", Side: " Left ", Label: " A1 ", Color: " #ABCDEF", C13: 1, C19: 1, Outlets: []string{" C19", "c13 "}, Numbering: " Descending "}}},
 	)
 	f.Components[0].NICs = 1
 	f.Links = []Link{link(" l1 ", " p1", 1, "p2 ", 1)}
@@ -347,7 +360,7 @@ func TestValidateNormalizes(t *testing.T) {
 	if p := r.Placements[0]; p.Label != "web-01" || p.ComponentID != "c1" {
 		t.Errorf("placement not trimmed: %+v", p)
 	}
-	if want := (PDU{ID: "d1", Side: "left", Label: "A1", Color: "#abcdef", C13: 1, C19: 1, Outlets: []string{"c19", "c13"}}); !reflect.DeepEqual(r.PDUs[0], want) {
+	if want := (PDU{ID: "d1", Side: "left", Label: "A1", Color: "#abcdef", C13: 1, C19: 1, Outlets: []string{"c19", "c13"}, Numbering: "descending"}); !reflect.DeepEqual(r.PDUs[0], want) {
 		t.Errorf("PDU = %+v, want %+v", r.PDUs[0], want)
 	}
 	if want := link("l1", "p1", 1, "p2", 1); norm.Links[0] != want {
@@ -399,7 +412,9 @@ func TestBuildExport(t *testing.T) {
 	state.PowerLinks = []PowerLink{
 		power("w1", "p1", "c13", 1, "d1", 1), // within Rack A
 		power("w2", "p3", "c13", 1, "d1", 2), // Rack B's server on Rack A's PDU
+		{ID: "w3", PSU: PSURef{PlacementID: "p3", Kind: "c13", Index: 2}, Outlet: OutletRef{External: "UPS"}}, // Rack B, outside the plan
 	}
+	state.Links = append(state.Links, Link{ID: "l3", A: LinkEnd{PlacementID: "p1", Port: 3}, B: LinkEnd{External: "ISP"}}) // Rack A, outside the plan
 	tests := []struct {
 		scope     FileType
 		rackID    string
@@ -410,9 +425,9 @@ func TestBuildExport(t *testing.T) {
 		wantPower int
 	}{
 		{TypeComponents, "", "c1,c2", "", 0, 0, 0},
-		{TypeRack, "r1", "c1,preset:cisco-isr4331", "Rack A", 0, 1, 1},
-		{TypeRack, "r2", "preset:hp-dl380-g6", "Rack B", 0, 0, 0},
-		{TypeSession, "", "c1,c2,preset:cisco-isr4331,preset:hp-dl380-g6", "", 2, 2, 2},
+		{TypeRack, "r1", "c1,preset:cisco-isr4331", "Rack A", 0, 2, 1},
+		{TypeRack, "r2", "preset:hp-dl380-g6", "Rack B", 0, 0, 1},
+		{TypeSession, "", "c1,c2,preset:cisco-isr4331,preset:hp-dl380-g6", "", 2, 3, 3},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.scope)+tt.rackID, func(t *testing.T) {

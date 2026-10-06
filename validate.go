@@ -334,6 +334,11 @@ func (v *validator) rack(path string, r Rack, defs map[string]Component) Rack {
 		if d.C13 == 0 && d.C19 == 0 {
 			v.addf(dpath, "needs at least one outlet")
 		}
+		switch d.Numbering {
+		case "", NumberAscending, NumberDescending:
+		default:
+			v.addf(dpath, "numbering must be %q or %q (got %q)", NumberAscending, NumberDescending, d.Numbering)
+		}
 		if d.Color != "" && !colorRe.MatchString(d.Color) {
 			v.addf(dpath, "color %q must be a hex color like #1a2b3c", d.Color)
 		}
@@ -371,8 +376,13 @@ func (v *validator) links(links []Link) []Link {
 		path := fmt.Sprintf("links[%d]", i)
 		v.id(path, l.ID)
 		v.unique(path, l.ID, v.linkIDs)
-		okA, okB := v.linkEnd(path+".a", l.A), v.linkEnd(path+".b", l.B)
+		extA := v.external(path+".a", l.A.External, l.A.PlacementID != "" || l.A.Port != 0)
+		extB := v.external(path+".b", l.B.External, l.B.PlacementID != "" || l.B.Port != 0)
+		okA := !extA && v.linkEnd(path+".a", l.A)
+		okB := !extB && v.linkEnd(path+".b", l.B)
 		switch {
+		case extA && extB:
+			v.addf(path, "at least one end must be a port in the plan")
 		case l.A == l.B:
 			if okA {
 				v.addf(path, "both ends are the same port")
@@ -409,8 +419,16 @@ func (v *validator) powerLinks(links []PowerLink) []PowerLink {
 		path := fmt.Sprintf("powerLinks[%d]", i)
 		v.id(path, l.ID)
 		v.unique(path, l.ID, v.linkIDs)
-		okPSU := v.psu(path+".psu", l.PSU)
-		kind, okOutlet := v.outlet(path+".outlet", l.Outlet)
+		extPSU := v.external(path+".psu", l.PSU.External, l.PSU.PlacementID != "" || l.PSU.Kind != "" || l.PSU.Index != 0)
+		extOutlet := v.external(path+".outlet", l.Outlet.External, l.Outlet.PDUID != "" || l.Outlet.Index != 0)
+		if extPSU && extOutlet {
+			v.addf(path, "at least one end must be in the plan")
+		}
+		okPSU := !extPSU && v.psu(path+".psu", l.PSU)
+		kind, okOutlet := "", false
+		if !extOutlet {
+			kind, okOutlet = v.outlet(path+".outlet", l.Outlet)
+		}
 		if okPSU && okOutlet && kind != l.PSU.Kind {
 			v.addf(path, "a %s PSU can't plug into a %s outlet", strings.ToUpper(l.PSU.Kind), strings.ToUpper(kind))
 		}
@@ -496,6 +514,20 @@ func outletOrder(d PDU) []string {
 	return order
 }
 
+// external checks an end given as text, naming something outside the plan,
+// and reports whether it is one. named says whether the end also names
+// something in the plan, which it can't do as well.
+func (v *validator) external(path, text string, named bool) bool {
+	if text == "" {
+		return false
+	}
+	if named {
+		v.addf(path, "an end is either in the plan or external text, not both")
+	}
+	v.text(path, "external", text, true, MaxNameLen)
+	return true
+}
+
 func (v *validator) linkEnd(path string, e LinkEnd) bool {
 	def, ok := v.placed[e.PlacementID]
 	switch {
@@ -564,6 +596,10 @@ func normalizeRack(r Rack) Rack {
 			d.Side = strings.ToLower(strings.TrimSpace(d.Side))
 			d.Label = strings.TrimSpace(d.Label)
 			d.Color = strings.ToLower(strings.TrimSpace(d.Color))
+			d.Numbering = strings.ToLower(strings.TrimSpace(d.Numbering))
+			if d.Numbering == NumberAscending {
+				d.Numbering = "" // the default
+			}
 			if len(d.Outlets) > 0 {
 				os := make([]string, len(d.Outlets))
 				for j, o := range d.Outlets {
@@ -582,14 +618,18 @@ func normalizePowerLink(l PowerLink) PowerLink {
 	l.ID = strings.TrimSpace(l.ID)
 	l.PSU.PlacementID = strings.TrimSpace(l.PSU.PlacementID)
 	l.PSU.Kind = strings.ToLower(strings.TrimSpace(l.PSU.Kind))
+	l.PSU.External = strings.TrimSpace(l.PSU.External)
 	l.Outlet.PDUID = strings.TrimSpace(l.Outlet.PDUID)
+	l.Outlet.External = strings.TrimSpace(l.Outlet.External)
 	return l
 }
 
 func normalizeLink(l Link) Link {
 	l.ID = strings.TrimSpace(l.ID)
 	l.A.PlacementID = strings.TrimSpace(l.A.PlacementID)
+	l.A.External = strings.TrimSpace(l.A.External)
 	l.B.PlacementID = strings.TrimSpace(l.B.PlacementID)
+	l.B.External = strings.TrimSpace(l.B.External)
 	return l
 }
 
@@ -648,22 +688,25 @@ func findRack(racks []Rack, id string) *Rack {
 	return nil
 }
 
-// linksWithin returns the links with both ends in r, or nil if there are none.
+// linksWithin returns the links with both ends in r, counting an external
+// end as in it, or nil if there are none.
 func linksWithin(links []Link, r Rack) []Link {
 	in := map[string]bool{}
 	for _, p := range r.Placements {
 		in[p.ID] = true
 	}
+	here := func(e LinkEnd) bool { return in[e.PlacementID] || e.External != "" }
 	var out []Link
 	for _, l := range links {
-		if in[l.A.PlacementID] && in[l.B.PlacementID] {
+		if here(l.A) && here(l.B) {
 			out = append(out, l)
 		}
 	}
 	return out
 }
 
-// powerWithin returns the power cords whose PSU and PDU are both in r, or nil if there are none.
+// powerWithin returns the power cords whose PSU and PDU are both in r,
+// counting an external end as in it, or nil if there are none.
 func powerWithin(links []PowerLink, r Rack) []PowerLink {
 	in := map[string]bool{}
 	for _, p := range r.Placements {
@@ -674,7 +717,7 @@ func powerWithin(links []PowerLink, r Rack) []PowerLink {
 	}
 	var out []PowerLink
 	for _, l := range links {
-		if in[l.PSU.PlacementID] && in[l.Outlet.PDUID] {
+		if (in[l.PSU.PlacementID] || l.PSU.External != "") && (in[l.Outlet.PDUID] || l.Outlet.External != "") {
 			out = append(out, l)
 		}
 	}

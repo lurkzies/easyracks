@@ -209,7 +209,7 @@
           <button type="button" class="btn btn-outline btn-sm conn-toggle" aria-expanded="false">Edit all</button>
         </div>
         <div class="conn-body"></div>
-        <p class="field-hint">Type or pick what each one connects to. Clear it to disconnect. Changes apply when you save.</p>
+        <p class="field-hint">Type or pick what each one connects to, or name something outside the plan, like "ISP handoff". Clear it to disconnect. Changes apply when you save.</p>
         <div class="conn-lists"></div>
       </section>
       <p id="placement-error" class="form-error" role="alert" hidden></p>
@@ -256,6 +256,17 @@
         </label>
       </div>
       <p class="field-hint">C13 takes the standard plug on most servers and switches; C19 takes the larger, higher-current plug.</p>
+      <div class="field">
+        <span id="pdu-numbering-label" class="field-label">Outlet numbering</span>
+        <div class="numbering-row">
+          <span class="seg" role="group" aria-labelledby="pdu-numbering-label">
+            <button type="button" class="seg-btn" data-numbering="ascending">Ascending</button>
+            <button type="button" class="seg-btn" data-numbering="descending">Descending</button>
+          </span>
+          <label class="check"><input id="pdu-show-numbers" type="checkbox" checked> Show numbers</label>
+        </div>
+        <p id="pdu-numbering-hint" class="field-hint"></p>
+      </div>
       <p id="pdu-order-note" class="field-hint">
         Outlets are in a custom order. Changing the counts adds or removes outlets at the bottom.
         <button id="pdu-order-reset" type="button" class="link-btn">Reset order</button>
@@ -266,7 +277,7 @@
           <button type="button" class="btn btn-outline btn-sm conn-toggle" aria-expanded="false">Edit all</button>
         </div>
         <div class="conn-body"></div>
-        <p class="field-hint">Type or pick what each one connects to. Clear it to disconnect. Changes apply when you save.</p>
+        <p class="field-hint">Type or pick what each one powers, or name something outside the plan, like "Monitor". Clear it to disconnect. Changes apply when you save.</p>
         <div class="conn-lists"></div>
       </section>
       <p id="pdu-error" class="form-error" role="alert" hidden></p>

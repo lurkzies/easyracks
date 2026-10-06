@@ -142,12 +142,29 @@ type PDU struct {
 	// Outlets lists the outlet types from top to bottom, matching C13 and C19.
 	// Empty means the default order: the C19s, then the C13s.
 	Outlets []string `json:"outlets,omitempty"`
+	// Numbering says how outlets are numbered: "ascending" (outlet 1 at the
+	// top, the default when empty) or "descending" (outlet 1 at the bottom).
+	// It only changes how outlets are named; OutletRef always counts from the top.
+	Numbering string `json:"numbering,omitempty"`
+	// HideNumbers stops each outlet's number being printed above it, as it
+	// is by default.
+	HideNumbers bool `json:"hideNumbers,omitempty"`
 }
 
+// Outlet numbering directions.
+const (
+	NumberAscending  = "ascending"
+	NumberDescending = "descending"
+)
+
 // LinkEnd is one NIC: a placement and a port number from 1 to its component's NICs.
+//
+// Instead, an end can be External: text naming something outside the plan,
+// such as "ISP handoff". At most one end of a link or power cord can be.
 type LinkEnd struct {
-	PlacementID string `json:"placementId"`
-	Port        int    `json:"port"`
+	PlacementID string `json:"placementId,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	External    string `json:"external,omitempty"`
 }
 
 // Link is a network cable between two NICs, in the same rack or across racks.
@@ -159,16 +176,20 @@ type Link struct {
 
 // PSURef is one PSU of a placement: the outlet type it takes ("c13" or "c19")
 // and its number among the component's PSUs of that type, from 1.
+// Or it's External text, like a LinkEnd.
 type PSURef struct {
-	PlacementID string `json:"placementId"`
-	Kind        string `json:"kind"`
-	Index       int    `json:"index"`
+	PlacementID string `json:"placementId,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Index       int    `json:"index,omitempty"`
+	External    string `json:"external,omitempty"`
 }
 
 // OutletRef is one outlet of a PDU, by its position from the top, from 1.
+// Or it's External text, like a LinkEnd.
 type OutletRef struct {
-	PDUID string `json:"pduId"`
-	Index int    `json:"index"`
+	PDUID    string `json:"pduId,omitempty"`
+	Index    int    `json:"index,omitempty"`
+	External string `json:"external,omitempty"`
 }
 
 // PowerLink is a power cord from a PDU outlet to a PSU of the same type.

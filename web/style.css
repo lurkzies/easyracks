@@ -646,6 +646,22 @@ button.psu-port.selected, button.outlet.selected {
 .outlet.c13 { width: 11px; height: 7px; border-radius: 1px 1px 3px 3px; }
 .outlet.c19 { width: 14px; height: 9px; border-radius: 2px; border-color: #d97706; }
 button.outlet { padding: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* Numbered PDUs print each outlet's number above it, keeping the strip's width. The numbers belong to
+   positions, so they're redrawn as outlets are dragged. */
+.pdu.numbered .outlets { align-items: end; } /* each outlet sits low in its row, its number above it */
+.pdu.numbered button.outlet { position: relative; margin-bottom: 1px; }
+.pdu.numbered button.outlet::before {
+  content: attr(data-num);
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--pdu-ink-c);
+  font: 600 7.5px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  pointer-events: none;
+}
 button.outlet.lifted { outline: 2px solid #93c5fd; outline-offset: 1px; transform: scale(1.3); }
 .pdu-add {
   justify-content: center;
@@ -824,6 +840,9 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .field-row > .field { min-width: 0; }
 .input-color { width: 64px; height: 38px; padding: 3px; cursor: pointer; }
 .color-pick { display: flex; align-items: center; gap: 6px; }
+.numbering-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; }
+.check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
+.check input { margin: 0; accent-color: var(--accent); }
 /* Connections section in the placement and PDU dialogs. */
 .conn { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .conn h3.field-label { margin: 0; font-size: 12.5px; }
