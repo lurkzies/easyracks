@@ -631,7 +631,19 @@ function render() {
   renderActions();
   renderLibrary();
   renderCanvas();
+  fitRearLabels();
   drawCables();
+}
+
+// MIN_LABEL_PX is the narrowest a rear-view name is shown at: when ports and
+// PSUs leave less room, the name is hidden (it's still the unit's tooltip).
+const MIN_LABEL_PX = 40;
+
+function fitRearLabels() {
+  for (const label of document.querySelectorAll('#rack-view .unit-rear .unit-label')) {
+    label.classList.remove('cramped');
+    label.classList.toggle('cramped', label.getBoundingClientRect().width < MIN_LABEL_PX);
+  }
 }
 
 const isRear = () => app.view.side === 'rear';
@@ -874,17 +886,20 @@ function mountedUnit(rack, p, rowOf) {
   }, unitFace(c, p.label));
 }
 
-// rearUnit draws a component's back: its name (which opens the placement
-// dialog), every NIC as a port that can be linked, and its PSUs. It isn't a
-// button itself, so the ports inside it can be.
+// rearUnit draws a component's back: its PSUs split between its two ends, its
+// name (which opens the placement dialog, and gives way to the ports when
+// space is short), and every network port. It isn't a button itself, so the
+// ports inside it can be.
 function rearUnit(rack, p, rowOf) {
   const c = componentOf(p);
   const top = Math.min(topOf(p), rack.heightU);
   const at = uRange(p.startU, top);
+  const [psusLeft, psusRight] = psuPorts(p, c);
   return el('div', {
     class: `${unitClass(c)} unit-rear`,
     role: 'group',
     'aria-label': `${placementName(p)}, ${rack.name} ${at}, rear`,
+    title: `${placementName(p)} · ${at}`,
     style: { ...unitColors(c), gridColumn: '3', gridRow: `${rowOf(top)} / span ${top - p.startU + 1}` },
     onclick: (e) => {
       if (!e.target.closest('.port, .psu-port, .unit-label')) openPlacementDialog(p.id);
@@ -894,6 +909,7 @@ function rearUnit(rack, p, rowOf) {
     },
   },
     el('div', { class: 'unit-face' },
+      psusLeft,
       el('button', {
         type: 'button',
         class: 'unit-text unit-label',
@@ -904,10 +920,8 @@ function rearUnit(rack, p, rowOf) {
         el('span', { class: 'unit-primary' }, p.label || c.name),
         p.label ? el('span', { class: 'unit-secondary' }, c.name) : null,
       ),
-      el('div', { class: 'unit-ports' },
-        nicPorts(p, c),
-        psuPorts(p, c),
-      ),
+      el('div', { class: 'unit-ports' }, nicPorts(p, c)),
+      psusRight,
     ),
   );
 }
@@ -949,15 +963,19 @@ function portButton(p, c, port, g) {
   });
 }
 
-// psuPorts lays out every PSU, C13s then C19s, down each column then across,
-// up to two rows per U. Each can be plugged into a PDU outlet.
+// psuPorts lays out every PSU, each of which can be plugged into a PDU
+// outlet, split evenly between the unit's two ends: the first half (C13s
+// first, then C19s, with the odd one out on the left) and the rest. Each end
+// fills down each column then across, up to two rows per U.
 function psuPorts(p, c) {
-  const kinds = psuKinds(c);
-  if (!kinds.length) return null;
-  const rows = Math.min(2 * c.heightU, kinds.length);
   const n = { c13: 0, c19: 0 };
-  return el('div', { class: 'psu-ports', style: { gridTemplateRows: `repeat(${rows}, var(--psu-h))` } },
-    kinds.map((kind) => psuButton(p, { placementId: p.id, kind, index: ++n[kind] })));
+  const refs = psuKinds(c).map((kind) => ({ placementId: p.id, kind, index: ++n[kind] }));
+  const half = Math.ceil(refs.length / 2);
+  const side = (list) => list.length > 0 && el('div', {
+    class: 'psu-ports',
+    style: { gridTemplateRows: `repeat(${Math.min(2 * c.heightU, list.length)}, var(--psu-h))` },
+  }, list.map((r) => psuButton(p, r)));
+  return [side(refs.slice(0, half)), side(refs.slice(half))];
 }
 
 function psuButton(p, ref) {
@@ -1715,6 +1733,7 @@ function openPlacementDialog(id) {
   $('#placement-start').value = p.startU;
   showFormError('#placement-error', '');
   updatePlacementHint();
+  openConnections($('#placement-conn'), placementConnections(p), freeFor(p.id));
   $('#placement-dialog').showModal();
   $('#placement-label').focus();
 }
@@ -1741,7 +1760,10 @@ function onPlacementSubmit(e) {
     : 'The position must be a whole number.';
   showFormError('#placement-error', error);
   if (error) return;
+  const plan = checkConnections('#placement-error');
+  if (!plan) return;
   $('#placement-dialog').close();
+  applyConnections(plan, placementName(p));
   movePlacement(p.id, target.id, startU, $('#placement-label').value.trim());
 }
 
@@ -1907,6 +1929,268 @@ function removeLink() {
   removeShownLink = null;
 }
 
+// ---- Connections (placement and PDU dialogs) ----
+// The dialogs list a unit's ports and PSUs, or a PDU's outlets, each with what
+// it connects to as text. One interface shows at a time, picked from a
+// dropdown, or all of them at once. The text is matched against the names of
+// the ports, outlets and PSUs it could connect to (offered as suggestions),
+// and saving turns the changes into links and power cords.
+
+// conn is the editor in the open dialog: its section element, the interfaces
+// ({ key, group, name, detail, current, list, end, kind }), and the text being
+// edited for each, by key.
+const conn = { root: null, items: [], draft: new Map(), selected: null, all: false };
+
+const normText = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+
+// unitRef names a placement for connection text: its label, or else its
+// component's name, adding where it is when another placement shares the name.
+const shortName = (p) => p.label || componentOf(p).name;
+
+function unitRef(p) {
+  const name = shortName(p);
+  const twins = app.state.racks.flatMap((r) => r.placements).filter((x) => shortName(x) === name).length;
+  if (twins < 2) return name;
+  const { rack } = locatePlacement(p.id);
+  return `${name} [${rack.name} U${p.startU}]`;
+}
+
+function pduRef(rack, d) {
+  const name = pduName(rack, d);
+  const twins = app.state.racks.flatMap((r) => r.pdus.map((x) => pduName(r, x))).filter((n) => n === name).length;
+  return twins < 2 ? name : `${name} [${rack.name}]`;
+}
+
+const portRef = (p, port) => `${unitRef(p)} · ${portName(componentOf(p), port)}`;
+const psuRef = (p, r) => `${unitRef(p)} · ${r.kind.toUpperCase()} PSU ${r.index}`;
+const outletRef = (rack, d, index) => `${pduRef(rack, d)} · outlet ${index}`;
+
+// Everything a connection can reach, by type, each { text, ref }: network
+// ports ('port'), PSUs ('psu-c13', 'psu-c19') and outlets ('outlet-c13', 'outlet-c19').
+function connectionTargets() {
+  const targets = { port: [], 'psu-c13': [], 'psu-c19': [], 'outlet-c13': [], 'outlet-c19': [] };
+  for (const rack of app.state.racks) {
+    for (const p of rack.placements) {
+      const c = componentOf(p);
+      for (let port = 1; port <= c.nics; port++) {
+        targets.port.push({ text: portRef(p, port), ref: { placementId: p.id, port } });
+      }
+      const n = { c13: 0, c19: 0 };
+      for (const kind of psuKinds(c)) {
+        const ref = { placementId: p.id, kind, index: ++n[kind] };
+        targets[`psu-${kind}`].push({ text: psuRef(p, ref), ref });
+      }
+    }
+    for (const d of rack.pdus) {
+      pduOutlets(d).forEach((kind, i) => {
+        targets[`outlet-${kind}`].push({ text: outletRef(rack, d, i + 1), ref: { pduId: d.id, index: i + 1 } });
+      });
+    }
+  }
+  return targets;
+}
+
+// openConnections fills a dialog's connections section. free(type, ref) says
+// whether a target can be offered as a suggestion.
+function openConnections(root, items, free) {
+  const targets = connectionTargets();
+  Object.assign(conn, {
+    root, items, targets, all: false,
+    selected: items[0]?.key ?? null,
+    draft: new Map(items.map((i) => [i.key, i.current])),
+  });
+  root.hidden = items.length === 0;
+  const lists = [...new Set(items.map((i) => i.list))];
+  root.querySelector('.conn-lists').replaceChildren(...lists.map((type) => el('datalist', { id: `conn-${type}` },
+    targets[type].filter((t) => free(type, t.ref)).map((t) => el('option', { value: t.text })))));
+  renderConnections();
+}
+
+function renderConnections() {
+  const { root, items, all } = conn;
+  if (!items.length) return;
+  const toggle = root.querySelector('.conn-toggle');
+  toggle.textContent = all ? 'Show one' : `Edit all (${items.length})`;
+  toggle.setAttribute('aria-expanded', String(all));
+  const field = (item) => el('input', {
+    class: 'input',
+    list: `conn-${item.list}`,
+    value: conn.draft.get(item.key),
+    placeholder: 'Not connected',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    'data-key': item.key,
+    'aria-label': `${item.name} connects to`,
+    oninput: (e) => {
+      conn.draft.set(item.key, e.target.value);
+      e.target.classList.remove('invalid');
+      const option = root.querySelector(`.conn-one option[value="${CSS.escape(item.key)}"]`);
+      if (option) option.textContent = optionText(item);
+    },
+  });
+  const groups = [...new Set(items.map((i) => i.group))];
+  if (all) {
+    root.querySelector('.conn-body').replaceChildren(el('div', { class: 'conn-all' }, groups.flatMap((g) => [
+      el('h4', { class: 'conn-group-title' }, g),
+      ...items.filter((i) => i.group === g).map((i) => el('div', { class: 'conn-row' },
+        el('span', { class: 'conn-name' }, i.name, i.detail && el('span', { class: 'conn-detail', title: i.detail }, i.detail)),
+        field(i))),
+    ])));
+    return;
+  }
+  const item = items.find((i) => i.key === conn.selected);
+  root.querySelector('.conn-body').replaceChildren(el('div', { class: 'conn-one' },
+    el('select', {
+      class: 'input',
+      'aria-label': 'Interface',
+      onchange: (e) => {
+        conn.selected = e.target.value;
+        renderConnections();
+        root.querySelector('.conn-one input').focus();
+      },
+    }, groups.map((g) => el('optgroup', { label: g }, items.filter((i) => i.group === g)
+      .map((i) => el('option', { value: i.key, selected: i.key === conn.selected }, optionText(i)))))),
+    field(item)));
+}
+
+// optionText labels an interface in the dropdown, marking those connected.
+function optionText(i) {
+  return `${i.name}${i.detail ? ` (${i.detail})` : ''}${conn.draft.get(i.key).trim() ? ' — connected' : ''}`;
+}
+
+function toggleAllConnections() {
+  conn.all = !conn.all;
+  renderConnections();
+  conn.root.querySelector(conn.all ? '.conn-all input' : '.conn-one select')?.focus();
+}
+
+// planConnections works out the links and power cords after the edits, or
+// the first problem. Each changed interface loses what it was connected to,
+// then gets what its text names, if that's free.
+function planConnections() {
+  let links = app.state.links;
+  let cords = app.state.powerLinks;
+  const changed = conn.items.filter((i) => normText(conn.draft.get(i.key)) !== normText(i.current));
+  const drop = (i) => {
+    if (i.end.port) links = links.filter((l) => !sameEnd(l.a, i.end) && !sameEnd(l.b, i.end));
+    else if (i.end.kind) cords = cords.filter((w) => psuKey(w.psu) !== psuKey(i.end));
+    else cords = cords.filter((w) => outletKey(w.outlet) !== outletKey(i.end));
+  };
+  changed.forEach(drop);
+  const fail = (i, message) => {
+    conn.selected = i.key;
+    return { error: `${i.name}: ${message}`, key: i.key };
+  };
+  for (const i of changed) {
+    const text = conn.draft.get(i.key);
+    if (!normText(text)) continue;
+    const match = conn.targets[i.list].find((t) => normText(t.text) === normText(text));
+    if (!match) {
+      const other = Object.values(conn.targets).flat().find((t) => normText(t.text) === normText(text));
+      const want = { port: 'a network port', 'outlet-c13': 'a C13 outlet', 'outlet-c19': 'a C19 outlet',
+        'psu-c13': 'a C13 PSU', 'psu-c19': 'a C19 PSU' }[i.list];
+      return fail(i, other ? `${text.trim()} isn't ${want}.` : `there's no "${text.trim()}". Pick ${want} from the suggestions.`);
+    }
+    const t = match.ref;
+    if (i.list === 'port') {
+      if (sameEnd(t, i.end)) return fail(i, "a port can't be linked to itself.");
+      const taken = links.find((l) => sameEnd(l.a, t) || sameEnd(l.b, t));
+      if (taken) return fail(i, `${match.text} is already linked to ${endName(otherEnd(taken, t))}.`);
+      links = [...links, { id: newId('l'), a: i.end, b: t }];
+    } else if (i.end.kind) {
+      const taken = cords.find((w) => outletKey(w.outlet) === outletKey(t));
+      if (taken) return fail(i, `${match.text} is already powering ${psuName(taken.psu)}.`);
+      cords = [...cords, { id: newId('w'), psu: i.end, outlet: t }];
+    } else {
+      const taken = cords.find((w) => psuKey(w.psu) === psuKey(t));
+      if (taken) return fail(i, `${match.text} is already plugged into ${outletName(taken.outlet)}.`);
+      cords = [...cords, { id: newId('w'), psu: t, outlet: i.end }];
+    }
+  }
+  return { links, powerLinks: cords, count: changed.length };
+}
+
+// checkConnections plans the edits, showing the first problem in errorSelector
+// and on its interface. It returns the plan, or null.
+function checkConnections(errorSelector) {
+  if (!conn.items.length) return { count: 0 };
+  const plan = planConnections();
+  if (plan.error) {
+    renderConnections();
+    showFormError(errorSelector, plan.error);
+    const input = conn.root.querySelector(`input[data-key="${CSS.escape(plan.key)}"]`);
+    input?.classList.add('invalid');
+    input?.focus();
+    return null;
+  }
+  return plan;
+}
+
+function applyConnections(plan, what) {
+  if (!plan.count) return;
+  update((s) => {
+    s.links = plan.links;
+    s.powerLinks = plan.powerLinks;
+  });
+  toast(`Updated ${plural(plan.count, 'connection')} on ${what}.`);
+}
+
+// placementConnections lists a placed unit's network ports and PSUs.
+function placementConnections(p) {
+  const c = componentOf(p);
+  const specs = portSpecs(c);
+  const ports = specs.slice(1).map((g, i) => {
+    const end = { placementId: p.id, port: i + 1 };
+    const link = linkAt(end);
+    const other = link && otherEnd(link, end);
+    const found = other && locatePlacement(other.placementId);
+    return {
+      key: `port-${end.port}`, group: 'Network ports', name: portName(c, end.port).replace(/^port/, 'Port'), detail: portKind(g),
+      current: found ? portRef(found.p, other.port) : '', list: 'port', end,
+    };
+  });
+  const n = { c13: 0, c19: 0 };
+  const psus = psuKinds(c).map((kind) => {
+    const end = { placementId: p.id, kind, index: ++n[kind] };
+    const cord = cordAtPsu(end);
+    const pdu = cord && locatePdu(cord.outlet.pduId);
+    return {
+      key: `psu-${kind}-${end.index}`, group: 'PSUs', name: `${kind.toUpperCase()} PSU ${end.index}`, detail: '',
+      current: pdu ? outletRef(pdu.rack, pdu.d, cord.outlet.index) : '', list: `outlet-${kind}`, end,
+    };
+  });
+  return [...ports, ...psus];
+}
+
+// pduConnections lists a PDU's outlets.
+function pduConnections(d) {
+  return pduOutlets(d).map((kind, i) => {
+    const end = { pduId: d.id, index: i + 1 };
+    const cord = cordAtOutlet(end);
+    const unit = cord && locatePlacement(cord.psu.placementId);
+    return {
+      key: `outlet-${end.index}`, group: 'Outlets', name: `Outlet ${end.index}`, detail: kind.toUpperCase(),
+      current: unit ? psuRef(unit.p, cord.psu) : '', list: `psu-${kind}`, end,
+    };
+  });
+}
+
+// A target is offered when it's free, or already connected to the unit or PDU being edited.
+function freeFor(ownerId) {
+  return (type, ref) => {
+    if (type === 'port') {
+      const link = linkAt(ref);
+      return !link || link.a.placementId === ownerId || link.b.placementId === ownerId;
+    }
+    if (type.startsWith('outlet')) {
+      const cord = cordAtOutlet(ref);
+      return !cord || cord.psu.placementId === ownerId;
+    }
+    const cord = cordAtPsu(ref);
+    return !cord || cord.outlet.pduId === ownerId;
+  };
+}
+
 // ---- PDU dialog (add / edit / delete) ----
 
 const pduForm = { rackId: null, pduId: null, color: null, resetOrder: false };
@@ -1932,6 +2216,7 @@ function openPduDialog(rackId, pduId, side = 'left') {
   $('#pdu-c19').value = d?.c19 ?? 4;
   for (const input of [$('#pdu-c13'), $('#pdu-c19')]) input.max = limit('maxOutlets', 64);
   showFormError('#pdu-error', '');
+  openConnections($('#pdu-conn'), d ? pduConnections(d) : [], freeFor(d?.id));
   $('#pdu-dialog').showModal();
   $('#pdu-label').focus();
 }
@@ -1966,8 +2251,12 @@ function onPduSubmit(e) {
   const error = pduFormError(rack, data);
   showFormError('#pdu-error', error);
   if (error) return;
+  const plan = checkConnections('#pdu-error');
+  if (!plan) return;
 
   const existing = rack.pdus.find((x) => x.id === pduForm.pduId);
+  // Connections name outlets as they are now, so they go in before any change of counts or order.
+  if (existing) applyConnections(plan, pduName(rack, existing));
   const { label, ...rest } = data;
   const outlets = existing?.outlets && !pduForm.resetOrder && fitOutlets(pduOutlets(existing), data.c13, data.c19);
   const custom = outlets && outlets.some((k, i) => k !== defaultOutlets(data.c13, data.c19)[i]);
@@ -2604,6 +2893,7 @@ function wireEvents() {
   $('#pdu-form').addEventListener('submit', onPduSubmit);
   $('#pdu-form').addEventListener('input', () => showFormError('#pdu-error', ''));
   $('#pdu-delete').addEventListener('click', deletePdu);
+  for (const toggle of document.querySelectorAll('.conn-toggle')) toggle.addEventListener('click', toggleAllConnections);
   $('#pdu-color').addEventListener('input', () => {
     pduForm.color = $('#pdu-color').value.toLowerCase();
     syncPduColor();
@@ -2647,7 +2937,10 @@ function wireEvents() {
   });
   // Cables follow their ports, which move when the canvas resizes (rack bays
   // scale with it) or once web fonts settle.
-  new ResizeObserver(() => drawCables()).observe($('#canvas'));
+  new ResizeObserver(() => {
+    fitRearLabels();
+    drawCables();
+  }).observe($('#canvas'));
   document.fonts?.ready.then(() => drawCables());
 }
 

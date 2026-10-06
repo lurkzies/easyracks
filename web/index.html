@@ -174,7 +174,7 @@
     </form>
   </dialog>
 
-  <dialog id="placement-dialog" class="dialog" aria-labelledby="placement-title" aria-describedby="placement-sub">
+  <dialog id="placement-dialog" class="dialog dialog-wide" aria-labelledby="placement-title" aria-describedby="placement-sub">
     <form id="placement-form" novalidate>
       <h2 id="placement-title"></h2>
       <p id="placement-sub" class="dialog-sub"></p>
@@ -191,6 +191,15 @@
         <input id="placement-start" class="input" type="number" min="1" step="1" required>
       </label>
       <p id="placement-hint" class="field-hint"></p>
+      <section id="placement-conn" class="conn" aria-labelledby="placement-conn-title">
+        <div class="field-head">
+          <h3 id="placement-conn-title" class="field-label">Connections</h3>
+          <button type="button" class="btn btn-outline btn-sm conn-toggle" aria-expanded="false">Edit all</button>
+        </div>
+        <div class="conn-body"></div>
+        <p class="field-hint">Type or pick what each one connects to. Clear it to disconnect. Changes apply when you save.</p>
+        <div class="conn-lists"></div>
+      </section>
       <p id="placement-error" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button id="placement-remove" type="button" class="btn btn-danger-ghost push-left">Remove from rack</button>
@@ -200,7 +209,7 @@
     </form>
   </dialog>
 
-  <dialog id="pdu-dialog" class="dialog" aria-labelledby="pdu-title" aria-describedby="pdu-sub">
+  <dialog id="pdu-dialog" class="dialog dialog-wide" aria-labelledby="pdu-title" aria-describedby="pdu-sub">
     <form id="pdu-form" novalidate>
       <h2 id="pdu-title">Add PDU</h2>
       <p id="pdu-sub" class="dialog-sub"></p>
@@ -239,6 +248,15 @@
         Outlets are in a custom order. Changing the counts adds or removes outlets at the bottom.
         <button id="pdu-order-reset" type="button" class="link-btn">Reset order</button>
       </p>
+      <section id="pdu-conn" class="conn" aria-labelledby="pdu-conn-title">
+        <div class="field-head">
+          <h3 id="pdu-conn-title" class="field-label">Connections</h3>
+          <button type="button" class="btn btn-outline btn-sm conn-toggle" aria-expanded="false">Edit all</button>
+        </div>
+        <div class="conn-body"></div>
+        <p class="field-hint">Type or pick what each one connects to. Clear it to disconnect. Changes apply when you save.</p>
+        <div class="conn-lists"></div>
+      </section>
       <p id="pdu-error" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button id="pdu-delete" type="button" class="btn btn-danger-ghost push-left">Delete PDU</button>

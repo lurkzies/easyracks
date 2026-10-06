@@ -524,6 +524,12 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
 }
 /* Ports leave little room on a crowded unit: keep the label, and shorten the model name first. */
 .unit-rear .unit-primary { flex-shrink: 0; max-width: 100%; }
+/* PSUs sit at the unit's very ends, with the name and ports between them. */
+.unit-rear .unit-face { gap: 8px; padding: 0 4px; }
+.unit-label.cramped > * { visibility: hidden; }
+/* When even the ports don't fit, they're clipped rather than the PSUs at the ends. */
+.unit-rear .unit-ports { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.unit-rear .psu-ports { flex: none; }
 .unit-label:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; border-radius: 2px; }
 
 .port-groups { display: flex; align-items: center; gap: 5px; }
@@ -805,6 +811,41 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .field-row > .field { min-width: 0; }
 .input-color { width: 64px; height: 38px; padding: 3px; cursor: pointer; }
 .color-pick { display: flex; align-items: center; gap: 6px; }
+/* Connections section in the placement and PDU dialogs. */
+.conn { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+.conn h3.field-label { margin: 0; font-size: 12.5px; }
+.conn-one, .conn-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 8px; align-items: center; }
+.conn-one { margin-top: 8px; }
+.conn .input { padding: 6px 8px; }
+.conn .input.invalid { outline: 2px solid var(--danger-text); outline-offset: -1px; }
+.conn-all {
+  max-height: min(45vh, 360px);
+  margin-top: 8px;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.conn-group-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 -8px 2px;
+  padding: 8px 8px 4px;
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.conn-row { padding: 3px 0; }
+.conn-name { min-width: 0; font-size: 13px; }
+.conn-detail { display: block; overflow: hidden; font-size: 11.5px; color: var(--text-muted); white-space: nowrap; text-overflow: ellipsis; }
+@media (max-width: 560px) {
+  .conn-one { grid-template-columns: 1fr; }
+}
+
 .link-btn {
   padding: 0;
   border: 0;
