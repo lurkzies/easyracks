@@ -19,6 +19,8 @@
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
     <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
   </svg>
 
@@ -50,6 +52,16 @@
         <button id="btn-create-component" class="btn" type="button">
           <svg class="icon" aria-hidden="true"><use href="#i-component"/></svg>Create Component
         </button>
+
+        <h2 class="section-label">Edit</h2>
+        <div class="undo-row">
+          <button id="btn-undo" class="btn" type="button" aria-keyshortcuts="Control+Z Meta+Z">
+            <svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg>Undo
+          </button>
+          <button id="btn-redo" class="btn" type="button" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y">
+            <svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg>Redo
+          </button>
+        </div>
       </nav>
 
       <section class="library" aria-labelledby="library-title">

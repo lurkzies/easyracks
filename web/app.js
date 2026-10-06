@@ -82,10 +82,110 @@ function setView(change) {
 // update applies a change to the state, drops links and power cords whose
 // ends no longer exist, saves it, and re-renders.
 function update(change) {
+  const entry = recordHistory();
   change(app.state);
   pruneLinks(app.state);
+  // A change that changed nothing isn't worth an undo step.
+  if (entry && !undoHistory.group && entry.state === JSON.stringify(app.state)) dropHistory(entry);
   saveState();
   render();
+}
+
+// ---- Undo and redo ----
+// Each change to the session (each call to update, or each batch of them)
+// saves a snapshot of the session before it, up to HISTORY_LIMIT of them.
+// Undo puts the last snapshot back; redo reverses that. A step is named after
+// the message that announced the change, so the buttons and toasts can say
+// what they'll undo. History lasts until the page is reloaded.
+
+const HISTORY_LIMIT = 100;
+
+// pending is the newest step until the current task ends: the toast that
+// announces a change comes right after it, and names it.
+const undoHistory = { undo: [], redo: [], group: 0, grouped: null, pending: null };
+
+function recordHistory() {
+  if (undoHistory.group && undoHistory.grouped) return null;
+  const entry = { state: JSON.stringify(app.state), label: '' };
+  undoHistory.undo.push(entry);
+  if (undoHistory.undo.length > HISTORY_LIMIT) undoHistory.undo.shift();
+  undoHistory.redo = [];
+  if (undoHistory.group) undoHistory.grouped = entry;
+  undoHistory.pending = entry;
+  queueMicrotask(() => {
+    if (undoHistory.pending === entry) undoHistory.pending = null;
+  });
+  return entry;
+}
+
+function dropHistory(entry) {
+  undoHistory.undo = undoHistory.undo.filter((x) => x !== entry);
+  if (undoHistory.pending === entry) undoHistory.pending = null;
+}
+
+// batch makes every change fn makes one undo step.
+function batch(fn) {
+  undoHistory.group++;
+  try {
+    fn();
+  } finally {
+    if (--undoHistory.group === 0) {
+      const entry = undoHistory.grouped;
+      undoHistory.grouped = null;
+      if (entry && entry.state === JSON.stringify(app.state)) dropHistory(entry);
+    }
+  }
+}
+
+// nameHistory gives the newest step the message announcing it.
+function nameHistory(message) {
+  const entry = undoHistory.pending;
+  if (!entry) return;
+  entry.label = entry.label ? `${entry.label} ${message}` : message;
+  renderActions(); // so the Undo button's tooltip names it
+}
+
+const canUndo = () => undoHistory.undo.length > 0;
+const canRedo = () => undoHistory.redo.length > 0;
+
+function undo() {
+  stepHistory(undoHistory.undo, undoHistory.redo, 'Undid');
+}
+
+function redo() {
+  stepHistory(undoHistory.redo, undoHistory.undo, 'Redid');
+}
+
+// stepHistory moves the session to the newest snapshot in from, keeping the
+// current one in to so the step can be reversed.
+function stepHistory(from, to, verb) {
+  const entry = from.pop();
+  if (!entry) return;
+  to.push({ state: JSON.stringify(app.state), label: entry.label });
+  app.state = JSON.parse(entry.state);
+  linking = powering = null;
+  saveState();
+  render();
+  toast(entry.label ? `${verb}: ${entry.label}` : `${verb} the last change.`);
+}
+
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const shortcut = (keys) => (IS_MAC ? keys.replace('Ctrl+', '⌘') : keys);
+
+// Ctrl+Z (⌘Z on a Mac) undoes; Ctrl+Shift+Z, ⌘⇧Z or Ctrl+Y redoes. Text
+// fields keep their own undo, and nothing happens while a dialog is open or
+// something is being dragged.
+function onUndoKey(e) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const key = e.key.toLowerCase();
+  const isUndo = key === 'z' && !e.shiftKey;
+  const isRedo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey && e.ctrlKey);
+  if (!isUndo && !isRedo) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (document.querySelector('dialog[open]') || drag || wire || outletDrag) return;
+  e.preventDefault();
+  if (isUndo) undo();
+  else redo();
 }
 
 // ---- Lookups and rack geometry ----
@@ -675,6 +775,14 @@ function renderActions() {
   setDisabled($('#btn-create-rack'), atRackLimit(), `A session can have up to ${maxRacks()} racks`);
   setDisabled($('#btn-clear'), isEmpty(), 'Nothing to clear');
   if (isEmpty()) closeExportMenu();
+  setDisabled($('#btn-undo'), !canUndo(), 'Nothing to undo');
+  setDisabled($('#btn-redo'), !canRedo(), 'Nothing to redo');
+  const describe = (stack, verb, keys) => {
+    const label = stack.at(-1)?.label;
+    return `${verb}${label ? `: ${label}` : ''} (${shortcut(keys)})`;
+  };
+  if (canUndo()) $('#btn-undo').title = describe(undoHistory.undo, 'Undo', 'Ctrl+Z');
+  if (canRedo()) $('#btn-redo').title = describe(undoHistory.redo, 'Redo', IS_MAC ? 'Ctrl+⇧Z' : 'Ctrl+Y');
 }
 
 function setDisabled(button, disabled, reason) {
@@ -1276,6 +1384,7 @@ function showErrors(title, message, errors = []) {
 }
 
 function toast(message, kind = 'info') {
+  if (kind !== 'error') nameHistory(message);
   const node = el('div', { class: `toast toast-${kind}`, role: kind === 'error' ? 'alert' : 'status' }, message);
   $('#toasts').append(node);
   setTimeout(() => node.remove(), kind === 'error' ? 6000 : 3500);
@@ -1777,8 +1886,10 @@ function onPlacementSubmit(e) {
   const plan = checkConnections('#placement-error');
   if (!plan) return;
   $('#placement-dialog').close();
-  applyConnections(plan, placementName(p));
-  movePlacement(p.id, target.id, startU, $('#placement-label').value.trim());
+  batch(() => {
+    applyConnections(plan, placementName(p));
+    movePlacement(p.id, target.id, startU, $('#placement-label').value.trim());
+  });
 }
 
 function removePlacement() {
@@ -2269,6 +2380,10 @@ function onPduSubmit(e) {
   if (!plan) return;
 
   const existing = rack.pdus.find((x) => x.id === pduForm.pduId);
+  batch(() => savePdu(rack, existing, data, plan));
+}
+
+function savePdu(rack, existing, data, plan) {
   // Connections name outlets as they are now, so they go in before any change of counts or order.
   if (existing) applyConnections(plan, pduName(rack, existing));
   const { label, ...rest } = data;
@@ -3106,7 +3221,7 @@ async function clearSession() {
   if (hasUserComponents()) parts.push(plural(app.state.components.length, 'custom component'));
   const ok = await confirmDialog({
     title: 'Clear session?',
-    message: `This removes ${parts.join(' and ')}. Built-in presets stay. Export first if you want to keep anything.`,
+    message: `This removes ${parts.join(' and ')}. Built-in presets stay. You can undo this until you reload the page.`,
     confirmLabel: 'Clear session',
     danger: true,
   });
@@ -3134,6 +3249,9 @@ function wireEvents() {
   $('#btn-create-rack').addEventListener('click', () => openRackDialog());
   $('#btn-create-component').addEventListener('click', () => openComponentDialog());
   $('#btn-clear').addEventListener('click', clearSession);
+  $('#btn-undo').addEventListener('click', undo);
+  $('#btn-redo').addEventListener('click', redo);
+  document.addEventListener('keydown', onUndoKey);
 
   $('#rack-form').addEventListener('submit', onRackSubmit);
   $('#rack-form').addEventListener('input', () => showFormError('#rack-error', ''));
