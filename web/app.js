@@ -959,6 +959,7 @@ function portButton(p, c, port, g) {
     'aria-label': label,
     title: label,
     onclick: () => onPortClick(end),
+    onpointerdown: (e) => beginWire(e, e.currentTarget),
     ...hoverLink(link?.id),
   });
 }
@@ -992,6 +993,7 @@ function psuButton(p, ref) {
     'aria-label': label,
     title: label,
     onclick: () => onPsuClick(ref),
+    onpointerdown: (e) => beginWire(e, e.currentTarget),
     ...hoverLink(cord?.id),
   });
 }
@@ -2369,6 +2371,17 @@ function onOutletDragMove(e) {
     document.body.classList.add('dragging');
   }
   e.preventDefault();
+  // Leaving the strip runs a cord from the outlet instead of moving it.
+  const strip = od.node.closest('.pdu').getBoundingClientRect();
+  if (e.clientX < strip.left - OUTLET_LEAVE_PX || e.clientX > strip.right + OUTLET_LEAVE_PX
+    || e.clientY < strip.top - OUTLET_LEAVE_PX || e.clientY > strip.bottom + OUTLET_LEAVE_PX) {
+    const { node, grid, from } = od;
+    node.remove();
+    grid.insertBefore(node, grid.children[from] ?? null);
+    endOutletDrag();
+    beginWire(e, node, true);
+    return;
+  }
   const outlets = [...od.grid.children];
   let nearest = od.node;
   let best = Infinity;
@@ -2416,6 +2429,269 @@ function cancelOutletDrag() {
   render();
   toast('Drag cancelled.');
   return true;
+}
+
+// ---- Dragging cables (rear view) ----
+// Dragging from a free port, PSU or outlet runs a new cable from it: drop it
+// on a free port (for a network link) or on an outlet or PSU of the same type
+// (for a power cord). Dragging from one that's connected picks up that end of
+// its cable, to plug it in somewhere else; the far end stays where it is.
+// Dropping anywhere else, or Escape, leaves everything as it was.
+
+const OUTLET_LEAVE_PX = 12; // how far past its PDU an outlet drag turns into running a cord
+
+let wire = null;
+let wireScrollFrame = 0;
+
+// endOf reads which port, PSU or outlet a button is: { type, ref }.
+function endOf(node) {
+  if (node.matches('.port')) {
+    const key = node.dataset.end;
+    const i = key.lastIndexOf('#');
+    return { type: 'port', ref: { placementId: key.slice(0, i), port: Number(key.slice(i + 1)) } };
+  }
+  if (node.matches('.psu-port')) {
+    const key = node.dataset.psu;
+    const j = key.lastIndexOf('#');
+    const i = key.lastIndexOf('#', j - 1);
+    return { type: 'psu', ref: { placementId: key.slice(0, i), kind: key.slice(i + 1, j), index: Number(key.slice(j + 1)) } };
+  }
+  const key = node.dataset.outlet;
+  const i = key.lastIndexOf('#');
+  return { type: 'outlet', ref: { pduId: key.slice(0, i), index: Number(key.slice(i + 1)) } };
+}
+
+const endKeyOf = (t) => ({ port: endKey, psu: psuKey, outlet: outletKey }[t.type](t.ref));
+const sameWireEnd = (x, y) => x.type === y.type && endKeyOf(x) === endKeyOf(y);
+const wireEndName = (t) => ({ port: endName, psu: psuName, outlet: outletName }[t.type](t.ref));
+
+function wireNode(t) {
+  const attr = { port: 'data-end', psu: 'data-psu', outlet: 'data-outlet' }[t.type];
+  return document.querySelector(`#rack-view [${attr}="${CSS.escape(endKeyOf(t))}"]`);
+}
+
+// connectionAt returns the link or cord at a port, PSU or outlet, if any.
+function connectionAt(t) {
+  return { port: linkAt, psu: cordAtPsu, outlet: cordAtOutlet }[t.type](t.ref);
+}
+
+// farEnd returns the other end of the link or cord at t.
+function farEnd(item, t) {
+  if (t.type === 'port') return { type: 'port', ref: otherEnd(item, t.ref) };
+  return t.type === 'psu' ? { type: 'outlet', ref: item.outlet } : { type: 'psu', ref: item.psu };
+}
+
+// planWire says what dropping on t would do: { text } if it's fine, { same }
+// if it changes nothing, or { problem }.
+function planWire(w, t) {
+  const { fixed } = w;
+  if (w.item && sameWireEnd(t, w.src)) return { same: true, text: 'Where it is now' };
+  if (fixed.type === 'port') {
+    if (t.type !== 'port') return { problem: 'A network cable goes to a network port.' };
+    if (sameEnd(t.ref, fixed.ref)) return { problem: "A port can't be linked to itself." };
+    const taken = linkAt(t.ref);
+    if (taken) return { problem: `${endName(t.ref)} is already linked to ${endName(otherEnd(taken, t.ref))}.` };
+    return { text: `Link to ${endName(t.ref)}` };
+  }
+  const psu = fixed.type === 'psu' ? fixed.ref : t.ref;
+  const outlet = fixed.type === 'psu' ? t.ref : fixed.ref;
+  const want = fixed.type === 'psu' ? 'outlet' : 'psu';
+  const kind = fixed.ref.kind ?? outletKind(fixed.ref);
+  if (t.type !== want) {
+    return { problem: want === 'outlet' ? 'A PSU plugs into a PDU outlet.' : 'An outlet powers a PSU.' };
+  }
+  if ((t.ref.kind ?? outletKind(t.ref)) !== kind) {
+    return { problem: `A ${kind.toUpperCase()} ${fixed.type === 'psu' ? 'PSU needs a' : 'outlet takes a'} ${kind.toUpperCase()} ${want === 'outlet' ? 'outlet' : 'PSU'}.` };
+  }
+  const taken = connectionAt(t);
+  if (taken) {
+    return { problem: want === 'outlet'
+      ? `${outletName(outlet)} is already powering ${psuName(taken.psu)}.`
+      : `${psuName(psu)} is already plugged into ${outletName(taken.outlet)}.` };
+  }
+  return { text: want === 'outlet' ? `Plug into ${outletName(outlet)}` : `Power ${psuName(psu)}` };
+}
+
+// applyWire makes the change a drop on t stands for.
+function applyWire(w, t) {
+  const { fixed, item, src } = w;
+  if (fixed.type === 'port') {
+    if (item) {
+      update((s) => {
+        const l = s.links.find((x) => x.id === item.id);
+        if (sameEnd(l.a, src.ref)) l.a = t.ref;
+        else l.b = t.ref;
+      });
+      toast([`Moved the link from ${endName(src.ref)} to ${endName(t.ref)}.`, ...linkNotes(fixed.ref, t.ref)].join(' '));
+    } else {
+      update((s) => {
+        s.links.push({ id: newId('l'), a: fixed.ref, b: t.ref });
+      });
+      toast([`Linked ${endName(fixed.ref)} to ${endName(t.ref)}.`, ...linkNotes(fixed.ref, t.ref)].join(' '));
+    }
+    return;
+  }
+  if (!item) {
+    if (fixed.type === 'psu') plugIn(fixed.ref, t.ref);
+    else plugIn(t.ref, fixed.ref);
+    return;
+  }
+  update((s) => {
+    const cord = s.powerLinks.find((x) => x.id === item.id);
+    if (src.type === 'psu') cord.psu = t.ref;
+    else cord.outlet = t.ref;
+  });
+  toast(`Moved the power cord from ${wireEndName(src)} to ${wireEndName(t)}.`);
+}
+
+function beginWire(e, node, now = false) {
+  // An outlet drag that leaves its PDU hands over mid-move (now), when there's no button to check.
+  if ((!now && e.button !== 0) || wire || drag || outletDrag || !isRear()) return;
+  wire = {
+    node,
+    src: endOf(node),
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    x: e.clientX,
+    y: e.clientY,
+    active: false,
+  };
+  document.addEventListener('pointermove', onWireMove);
+  document.addEventListener('pointerup', onWireEnd);
+  document.addEventListener('pointercancel', onWireEnd);
+  if (now) {
+    activateWire();
+    updateWire();
+  }
+}
+
+function onWireMove(e) {
+  if (e.pointerId !== wire.pointerId) return;
+  wire.x = e.clientX;
+  wire.y = e.clientY;
+  if (!wire.active) {
+    if (Math.hypot(wire.x - wire.startX, wire.y - wire.startY) < DRAG_THRESHOLD_PX) return;
+    activateWire();
+  }
+  e.preventDefault();
+  updateWire();
+  updateWireScroll();
+}
+
+function activateWire() {
+  const w = wire;
+  w.active = true;
+  w.item = connectionAt(w.src);
+  w.fixed = w.item ? farEnd(w.item, w.src) : w.src;
+  linking = powering = null;
+  // The cable being moved is hidden while its end is carried around.
+  if (w.item) {
+    for (const node of document.querySelectorAll(`#rack-view .cable[data-link-id="${CSS.escape(w.item.id)}"]`)) {
+      node.classList.add('moving');
+    }
+  }
+  // Pick out what the cable could be dropped on.
+  const view = $('#rack-view');
+  if (w.fixed.type === 'port') view.classList.add('linking');
+  else {
+    const kind = w.fixed.ref.kind ?? outletKind(w.fixed.ref);
+    view.dataset.pick = `${w.fixed.type === 'psu' ? 'outlet' : 'psu'}-${kind}`;
+  }
+  const color = !w.item ? (w.fixed.type === 'port' ? '#93c5fd' : DEFAULT_CORD_COLOR)
+    : w.fixed.type === 'port' ? cableColor(w.item.id) : cordColor(w.item);
+  w.casing = svgEl('path', { class: 'wire-casing' });
+  w.core = svgEl('path', { class: 'wire-core' });
+  w.layer = svgEl('svg', { class: 'wire-layer', 'aria-hidden': 'true', style: `--cable: ${color}` }, w.casing, w.core);
+  w.ghost = el('div', { class: 'drag-ghost', 'aria-hidden': 'true' },
+    el('span', { class: 'swatch', style: { background: color } }),
+    el('span', { class: 'drag-ghost-text' },
+      el('span', { class: 'drag-ghost-name' }, w.item ? `Moving the end at ${wireEndName(w.src)}` : `From ${wireEndName(w.fixed)}`),
+      el('span', { class: 'drag-ghost-status' }),
+    ),
+  );
+  document.body.append(w.layer, w.ghost);
+  document.body.classList.add('dragging');
+}
+
+function updateWire() {
+  const w = wire;
+  const anchor = wireNode(w.fixed)?.getBoundingClientRect();
+  if (anchor) {
+    const a = { x: anchor.left + anchor.width / 2, y: anchor.top + anchor.height / 2 };
+    const sag = Math.min(90, 14 + Math.hypot(w.x - a.x, w.y - a.y) * 0.18);
+    const d = `M${a.x},${a.y} C${a.x},${a.y + sag} ${w.x},${w.y + sag} ${w.x},${w.y}`;
+    w.casing.setAttribute('d', d);
+    w.core.setAttribute('d', d);
+  }
+  w.hover?.classList.remove('wire-ok', 'wire-bad');
+  const node = document.elementFromPoint(w.x, w.y)?.closest('#rack-view button.port, #rack-view button.psu-port, #rack-view button.outlet');
+  w.target = node ? endOf(node) : null;
+  w.plan = w.target ? planWire(w, w.target) : null;
+  w.hover = node;
+  node?.classList.add(w.plan.problem ? 'wire-bad' : 'wire-ok');
+  w.ghost.style.transform = `translate(${w.x + 14}px, ${w.y + 14}px)`;
+  w.ghost.classList.toggle('invalid', Boolean(w.plan?.problem));
+  w.ghost.querySelector('.drag-ghost-status').textContent = w.plan
+    ? (w.plan.problem ?? w.plan.text)
+    : w.item ? 'Drop on a port to move it, or release to leave it' : 'Drop on what it connects to';
+}
+
+function onWireEnd(e) {
+  const w = wire;
+  if (e.pointerId !== w.pointerId) return;
+  endWire();
+  if (!w.active) return; // a plain click: it's handled as one
+  suppressNextClick();
+  if (e.type === 'pointercancel' || !w.plan || w.plan.same) {
+    render();
+  } else if (w.plan.problem) {
+    render();
+    toast(w.plan.problem, 'error');
+  } else {
+    applyWire(w, w.target);
+  }
+}
+
+function endWire() {
+  const w = wire;
+  cancelAnimationFrame(wireScrollFrame);
+  wireScrollFrame = 0;
+  w.layer?.remove();
+  w.ghost?.remove();
+  w.hover?.classList.remove('wire-ok', 'wire-bad');
+  document.body.classList.remove('dragging');
+  document.removeEventListener('pointermove', onWireMove);
+  document.removeEventListener('pointerup', onWireEnd);
+  document.removeEventListener('pointercancel', onWireEnd);
+  wire = null;
+}
+
+// cancelWire (Escape) puts the cable back.
+function cancelWire() {
+  if (!wire?.active) return false;
+  endWire();
+  suppressNextClick();
+  render();
+  toast('Drag cancelled.');
+  return true;
+}
+
+// While a cable is carried near the canvas's edge, the canvas scrolls.
+function updateWireScroll() {
+  const canvas = $('#canvas');
+  const box = canvas.getBoundingClientRect();
+  wire.scrollX = edgeSpeed(wire.x, Math.max(box.left, 0), Math.min(box.right, innerWidth));
+  wire.scrollY = edgeSpeed(wire.y, Math.max(box.top, 0), Math.min(box.bottom, innerHeight));
+  if ((wire.scrollX || wire.scrollY) && !wireScrollFrame) wireScrollFrame = requestAnimationFrame(wireScrollStep);
+}
+
+function wireScrollStep() {
+  wireScrollFrame = 0;
+  if (!wire?.active || !(wire.scrollX || wire.scrollY)) return;
+  $('#canvas').scrollBy(wire.scrollX, wire.scrollY);
+  updateWire();
+  wireScrollFrame = requestAnimationFrame(wireScrollStep);
 }
 
 // ---- Drag and drop ----
@@ -2918,7 +3194,7 @@ function wireEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (cancelDrag() || cancelOutletDrag()) {
+    if (cancelDrag() || cancelOutletDrag() || cancelWire()) {
       e.preventDefault();
     } else if (!document.querySelector('dialog[open]') && cancelLinking()) {
       e.preventDefault();

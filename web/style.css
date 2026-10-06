@@ -551,6 +551,7 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   background: rgb(0 0 0 / 0.45);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
   cursor: pointer;
+  touch-action: none;
 }
 .port:hover { box-shadow: inset 0 0 0 1px #fff; }
 /* Port kinds: copper ports are dark sockets, fiber ports have a silver SFP cage,
@@ -572,7 +573,7 @@ button.unit:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
 
 /* PSUs in the rear view: each one can be plugged into a PDU outlet. */
 .psu-ports { --psu-h: 7px; display: grid; grid-auto-flow: column; grid-auto-columns: auto; gap: 2px; }
-button.psu-port { width: 14px; height: var(--psu-h); padding: 0; border: 0; cursor: pointer; }
+button.psu-port { width: 14px; height: var(--psu-h); padding: 0; border: 0; cursor: pointer; touch-action: none; }
 button.psu-port.c19 { width: 16px; }
 button.psu-port:hover { box-shadow: inset 0 0 0 1px #fff; }
 button.psu-port.linked, button.outlet.linked { background: var(--cable); }
@@ -681,6 +682,23 @@ button.outlet.lifted { outline: 2px solid #93c5fd; outline-offset: 1px; transfor
 .cable.hot .cable-casing { stroke-width: 6; }
 .cable.hot .cable-wire { stroke-width: 3.5; }
 .cables:has(.hot) .cable:not(.hot) { opacity: 0.2; }
+.cable.moving { visibility: hidden; }
+
+/* A cable being dragged follows the pointer above everything else. */
+.wire-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  width: 100vw;
+  height: 100vh;
+  overflow: visible;
+  pointer-events: none;
+}
+.wire-layer path { fill: none; stroke-linecap: round; }
+.wire-casing { stroke: rgb(0 0 0 / 0.5); stroke-width: 6; }
+.wire-core { stroke: var(--cable); stroke-width: 3; stroke-dasharray: 7 5; }
+#rack-view .wire-ok { outline: 2px solid #4ade80; outline-offset: 1px; }
+#rack-view .wire-bad { outline: 2px solid #f87171; outline-offset: 1px; }
 body.dragging .cables { opacity: 0.2; }
 
 .link-ends {
