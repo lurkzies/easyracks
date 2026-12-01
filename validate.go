@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -183,6 +184,12 @@ func Validate(f File, presets *Presets) (File, []string) {
 		for i, r := range racks {
 			out.Racks = append(out.Racks, v.rack(fmt.Sprintf("racks[%d]", i), r, defs))
 		}
+	}
+	switch {
+	case f.Type == TypeSession:
+		out.Settings = v.settings(f.Settings)
+	case f.Settings != nil:
+		v.addf("settings", "only a session file has settings")
 	}
 	if f.Type != TypeComponents && len(f.Links) > 0 {
 		out.Links = v.links(f.Links)
@@ -402,9 +409,47 @@ func (v *validator) links(links []Link) []Link {
 				}
 			}
 		}
+		v.route(path+".route", l.Route)
 		out = append(out, l)
 	}
 	return out
+}
+
+// settings checks the cable-length settings, filling in the defaults when a
+// session has none.
+func (v *validator) settings(s *Settings) *Settings {
+	if s == nil {
+		return &Settings{SlackMM: DefaultSlackMM, RackGapMM: DefaultRackGapMM}
+	}
+	v.intRange("settings", "slackMm", s.SlackMM, 0, MaxSlackMM)
+	v.intRange("settings", "rackGapMm", s.RackGapMM, 0, MaxRackGapMM)
+	return s
+}
+
+// route checks the waypoints of a manual route: each sits on a rack of the
+// file and within sane bounds. A nil route is automatic and always valid.
+func (v *validator) route(path string, r *Route) {
+	if r == nil {
+		return
+	}
+	if len(r.Points) > MaxRoutePoints {
+		v.addf(path, "%d points is more than the limit of %d", len(r.Points), MaxRoutePoints)
+		return
+	}
+	for i, p := range r.Points {
+		pp := fmt.Sprintf("%s.points[%d]", path, i)
+		if !v.rackIDs[p.Rack] {
+			v.addf(pp, "rack %q does not match any rack", p.Rack)
+		}
+		for _, c := range []struct {
+			name string
+			val  float64
+		}{{"x", p.X}, {"y", p.Y}} {
+			if math.IsNaN(c.val) || math.Abs(c.val) > MaxRouteMM {
+				v.addf(pp, "%s must be between %d and %d", c.name, -MaxRouteMM, MaxRouteMM)
+			}
+		}
+	}
 }
 
 // powerLinks checks the power cords against the placements and PDUs recorded
@@ -447,6 +492,7 @@ func (v *validator) powerLinks(links []PowerLink) []PowerLink {
 				outlets[l.Outlet] = i
 			}
 		}
+		v.route(path+".route", l.Route)
 		out = append(out, l)
 	}
 	return out
@@ -674,6 +720,7 @@ func BuildExport(scope FileType, rackID string, state File, presets *Presets) (F
 		out.Racks = norm.Racks
 		out.Links = norm.Links
 		out.PowerLinks = norm.PowerLinks
+		out.Settings = norm.Settings
 		out.Components = append(norm.Components, usedPresets(presets, norm.Racks...)...)
 	}
 	return out, nil

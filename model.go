@@ -3,9 +3,10 @@ package main
 import "strings"
 
 // FormatVersion is the version written to every JSON file. Older files are
-// still accepted: a version 1 session held a single "rack" and is upgraded, and
-// version 2 files simply have no PDUs or links.
-const FormatVersion = 3
+// still accepted: a version 1 session held a single "rack" and is upgraded,
+// version 2 files simply have no PDUs or links, and version 3 files have no
+// cable routes or settings (every cable is routed automatically).
+const FormatVersion = 4
 
 // Limits shared by validation and the frontend (served via /api/meta).
 const (
@@ -22,6 +23,15 @@ const (
 
 	MaxPDUsPerSide = 3
 	MaxOutlets     = 64 // per outlet type, per PDU
+
+	MaxRoutePoints = 32     // waypoints on one manually routed cable
+	MaxRouteMM     = 100000 // largest |x| or |y| of a waypoint
+
+	MaxSlackMM   = 5000
+	MaxRackGapMM = 50000
+
+	DefaultSlackMM   = 300  // extra cable per end
+	DefaultRackGapMM = 1000 // distance between neighbouring racks
 )
 
 // FileType identifies which scope a JSON file holds.
@@ -167,11 +177,29 @@ type LinkEnd struct {
 	External    string `json:"external,omitempty"`
 }
 
+// RoutePoint is a waypoint of a manually routed cable, in millimetres: X from
+// the left outer edge of the rack, Y up from the floor. X may lie outside the
+// rack (the PDU and aisle side). Anchoring to a rack keeps routes sensible
+// when racks are reordered.
+type RoutePoint struct {
+	Rack string  `json:"rack"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+}
+
+// Route is a manual cable route from the A end (or PSU) through Points to the
+// other end. A cable without a Route is routed automatically; a Route with no
+// points is a manual route that goes straight from end to end.
+type Route struct {
+	Points []RoutePoint `json:"points"`
+}
+
 // Link is a network cable between two NICs, in the same rack or across racks.
 type Link struct {
-	ID string  `json:"id"`
-	A  LinkEnd `json:"a"`
-	B  LinkEnd `json:"b"`
+	ID    string  `json:"id"`
+	A     LinkEnd `json:"a"`
+	B     LinkEnd `json:"b"`
+	Route *Route  `json:"route,omitempty"`
 }
 
 // PSURef is one PSU of a placement: the outlet type it takes ("c13" or "c19")
@@ -197,6 +225,13 @@ type PowerLink struct {
 	ID     string    `json:"id"`
 	PSU    PSURef    `json:"psu"`
 	Outlet OutletRef `json:"outlet"`
+	Route  *Route    `json:"route,omitempty"`
+}
+
+// Settings are the cable-length settings of a session, in millimetres.
+type Settings struct {
+	SlackMM   int `json:"slackMm"`   // extra cable added at each end
+	RackGapMM int `json:"rackGapMm"` // distance between neighbouring racks
 }
 
 // File is the envelope for all three export scopes:
@@ -214,6 +249,7 @@ type File struct {
 	Racks      []Rack      `json:"racks,omitempty"` // sessions
 	Links      []Link      `json:"links,omitempty"`
 	PowerLinks []PowerLink `json:"powerLinks,omitempty"`
+	Settings   *Settings   `json:"settings,omitempty"` // sessions only
 }
 
 type Category struct {

@@ -597,3 +597,122 @@ func TestHTTP(t *testing.T) {
 		}
 	})
 }
+
+func TestRoutesAndSettings(t *testing.T) {
+	presets := testPresets(t)
+	pt := func(rackID string, x, y float64) RoutePoint { return RoutePoint{Rack: rackID, X: x, Y: y} }
+	base := func() File {
+		f := session([]Component{server()},
+			rack("r1", "Rack A", Placement{ID: "p1", ComponentID: "c1", StartU: 1}, Placement{ID: "p2", ComponentID: "c1", StartU: 3}),
+			rack("r2", "Rack B"))
+		f.Links = []Link{link("l1", "p1", 1, "p2", 1)}
+		f.Racks[0].PDUs = []PDU{{ID: "d1", Side: "left", C13: 2}}
+		f.PowerLinks = []PowerLink{power("w1", "p1", "c13", 1, "d1", 1)}
+		return f
+	}
+	manyPoints := make([]RoutePoint, MaxRoutePoints+1)
+	for i := range manyPoints {
+		manyPoints[i] = pt("r1", 0, 0)
+	}
+	tests := []struct {
+		name    string
+		edit    func(*File)
+		wantErr string
+	}{
+		{"no route is automatic", func(*File) {}, ""},
+		{"manual link", func(f *File) { f.Links[0].Route = &Route{Points: []RoutePoint{pt("r1", -40, 300), pt("r1", -40, 900)}} }, ""},
+		{"manual link with no points", func(f *File) { f.Links[0].Route = &Route{} }, ""},
+		{"manual power cord", func(f *File) { f.PowerLinks[0].Route = &Route{Points: []RoutePoint{pt("r1", 520, 100)}} }, ""},
+		{"point on another rack", func(f *File) { f.Links[0].Route = &Route{Points: []RoutePoint{pt("r2", 0, 0)}} }, ""},
+		{"point on a missing rack", func(f *File) { f.Links[0].Route = &Route{Points: []RoutePoint{pt("r9", 0, 0)}} },
+			`links[0].route.points[0]: rack "r9" does not match any rack`},
+		{"power point on a missing rack", func(f *File) { f.PowerLinks[0].Route = &Route{Points: []RoutePoint{pt("", 0, 0)}} },
+			`powerLinks[0].route.points[0]: rack "" does not match any rack`},
+		{"point too far", func(f *File) { f.Links[0].Route = &Route{Points: []RoutePoint{pt("r1", MaxRouteMM+1, 0)}} },
+			"links[0].route.points[0]: x must be between"},
+		{"point below the floor limit", func(f *File) { f.Links[0].Route = &Route{Points: []RoutePoint{pt("r1", 0, -MaxRouteMM-1)}} },
+			"links[0].route.points[0]: y must be between"},
+		{"too many points", func(f *File) { f.Links[0].Route = &Route{Points: manyPoints} }, "more than the limit of 32"},
+		{"settings", func(f *File) { f.Settings = &Settings{SlackMM: 0, RackGapMM: 2000} }, ""},
+		{"negative slack", func(f *File) { f.Settings = &Settings{SlackMM: -1, RackGapMM: 1000} }, "settings: slackMm must be between 0 and 5000"},
+		{"huge rack gap", func(f *File) { f.Settings = &Settings{SlackMM: 300, RackGapMM: 50001} }, "settings: rackGapMm must be between 0 and 50000"},
+		{"settings in a rack file", func(f *File) {
+			f.Type, f.Rack, f.Racks, f.Links, f.PowerLinks = TypeRack, &f.Racks[0], nil, nil, nil
+			f.Settings = &Settings{SlackMM: 300, RackGapMM: 1000}
+		}, "settings: only a session file has settings"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := base()
+			tt.edit(&f)
+			_, errs := Validate(f, presets)
+			if tt.wantErr == "" {
+				if len(errs) > 0 {
+					t.Fatalf("unexpected errors: %v", errs)
+				}
+			} else if !hasErr(errs, tt.wantErr) {
+				t.Errorf("want an error containing %q, got %v", tt.wantErr, errs)
+			}
+		})
+	}
+
+	t.Run("sessions get default settings", func(t *testing.T) {
+		norm, errs := Validate(base(), presets)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		if norm.Settings == nil || *norm.Settings != (Settings{SlackMM: DefaultSlackMM, RackGapMM: DefaultRackGapMM}) {
+			t.Errorf("settings = %+v, want the defaults", norm.Settings)
+		}
+	})
+	t.Run("other files have none", func(t *testing.T) {
+		f := base()
+		f.Type, f.Racks, f.Links, f.PowerLinks = TypeComponents, nil, nil, nil
+		norm, _ := Validate(f, presets)
+		if norm.Settings != nil {
+			t.Errorf("settings = %+v, want none", norm.Settings)
+		}
+	})
+	t.Run("routes survive validation", func(t *testing.T) {
+		f := base()
+		route := &Route{Points: []RoutePoint{pt("r1", 12.5, 300)}}
+		f.Links[0].Route, f.PowerLinks[0].Route = route, route
+		norm, errs := Validate(f, presets)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		if !reflect.DeepEqual(norm.Links[0].Route, route) || !reflect.DeepEqual(norm.PowerLinks[0].Route, route) {
+			t.Errorf("routes = %+v, %+v, want %+v", norm.Links[0].Route, norm.PowerLinks[0].Route, route)
+		}
+	})
+	t.Run("version 3 sessions upgrade", func(t *testing.T) {
+		f := base()
+		f.Version = 3
+		norm, errs := Validate(f, presets)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		if norm.Version != FormatVersion || norm.Links[0].Route != nil || norm.Settings == nil {
+			t.Errorf("version %d, route %+v, settings %+v", norm.Version, norm.Links[0].Route, norm.Settings)
+		}
+	})
+	t.Run("export keeps routes and settings", func(t *testing.T) {
+		f := base()
+		f.Links[0].Route = &Route{Points: []RoutePoint{pt("r1", 0, 300)}}
+		f.Settings = &Settings{SlackMM: 150, RackGapMM: 1200}
+		out, errs := BuildExport(TypeSession, "", f, presets)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		if out.Links[0].Route == nil || out.Settings == nil || out.Settings.RackGapMM != 1200 {
+			t.Errorf("links %+v, settings %+v", out.Links, out.Settings)
+		}
+		rackOut, errs := BuildExport(TypeRack, "r1", f, presets)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		if rackOut.Links[0].Route == nil || rackOut.Settings != nil {
+			t.Errorf("rack file: links %+v, settings %+v", rackOut.Links, rackOut.Settings)
+		}
+	})
+}
