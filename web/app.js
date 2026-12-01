@@ -9,6 +9,8 @@ const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const FORMAT_VERSION = 4;
 const DEFAULT_SLACK_MM = 300; // extra cable at each end
 const DEFAULT_RACK_GAP_MM = 1000; // between neighbouring racks
+const MAX_SLACK_MM = 5000; // as in the Go limits
+const MAX_RACK_GAP_MM = 50000
 
 const app = {
   meta: { version: FORMAT_VERSION, limits: {}, categories: [], presets: [] }, // from GET /api/meta
@@ -19,7 +21,10 @@ const app = {
 };
 
 function emptyState() {
-  return { version: FORMAT_VERSION, components: [], racks: [], links: [], powerLinks: [] };
+  return {
+    version: FORMAT_VERSION, components: [], racks: [], links: [], powerLinks: [],
+    settings: { slackMm: DEFAULT_SLACK_MM, rackGapMm: DEFAULT_RACK_GAP_MM },
+  };
 }
 
 // ---- Persistence ----
@@ -36,12 +41,22 @@ function loadState() {
         racks: racks.map(sanitizeRack).filter(Boolean),
         links: Array.isArray(saved.links) ? saved.links : [],
         powerLinks: Array.isArray(saved.powerLinks) ? saved.powerLinks : [],
+        settings: sanitizeSettings(saved.settings),
       };
     }
   } catch {
     // Storage blocked or corrupt: start from a blank session.
   }
   return emptyState();
+}
+
+// sanitizeSettings fills in whatever the cable-length settings are missing or have wrong.
+function sanitizeSettings(s) {
+  const ok = (v, max) => Number.isFinite(v) && v >= 0 && v <= max;
+  return {
+    slackMm: ok(s?.slackMm, MAX_SLACK_MM) ? Math.round(s.slackMm) : DEFAULT_SLACK_MM,
+    rackGapMm: ok(s?.rackGapMm, MAX_RACK_GAP_MM) ? Math.round(s.rackGapMm) : DEFAULT_RACK_GAP_MM,
+  };
 }
 
 function sanitizeRack(rack) {
@@ -529,7 +544,7 @@ function hoverLink(id) {
 // ---- Cable lengths ----
 // Lengths are estimated from the model (see geometry.js), not from the page.
 
-const cableSettings = () => ({ slackMm: DEFAULT_SLACK_MM, rackGapMm: DEFAULT_RACK_GAP_MM, ...app.state.settings });
+const cableSettings = () => sanitizeSettings(app.state.settings);
 
 function geometryLayout() {
   const racks = app.state.racks.map((r) => ({
@@ -784,6 +799,90 @@ function copyRack(rack, name = rack.name, links = [], cords = []) {
   };
 }
 
+// ---- Cable lengths dialog ----
+// Settings (slack per end, gap between racks) and a summary of the cable to buy.
+
+// cableRows lists every cable with its type, ends and rounded length.
+function cableRows() {
+  const ids = [...app.state.links, ...app.state.powerLinks].map((c) => c.id);
+  return ids.map((id) => {
+    const info = cableInfo(id);
+    return {
+      id,
+      type: info.type,
+      from: info.ends[0].name,
+      to: info.ends[1].name,
+      routing: info.manual ? 'manual' : 'automatic',
+      length: info.length,
+      partial: info.partial,
+    };
+  });
+}
+
+// summarizeCables groups cables of one type and length, longest last, with totals.
+function summarizeCables(rows) {
+  const groups = new Map();
+  let m = 0;
+  let ft = 0;
+  for (const r of rows) {
+    if (!r.length) continue;
+    const key = `${r.type}|${r.length.m}|${r.length.ft}`;
+    const g = groups.get(key) ?? { type: r.type, length: r.length, count: 0 };
+    g.count++;
+    groups.set(key, g);
+    m += r.length.m;
+    ft += r.length.ft;
+  }
+  const list = [...groups.values()].sort((a, b) => a.type.localeCompare(b.type) || a.length.m - b.length.m);
+  return { groups: list, count: list.reduce((n, g) => n + g.count, 0), totalM: m, totalFt: ft };
+}
+
+const csvCell = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replaceAll('"', '""')}"` : String(v));
+
+function cablesCsv(rows) {
+  const head = ['Cable', 'Type', 'From', 'To', 'Routing', 'Length (m)', 'Length (ft)', 'Note'];
+  const lines = rows.map((r) => [
+    r.id, r.type, r.from, r.to, r.routing, r.length?.m ?? '', r.length?.ft ?? '',
+    r.partial ? 'one end is outside the plan: measured to the top of the rack' : '',
+  ]);
+  return `${[head, ...lines].map((l) => l.map(csvCell).join(',')).join('\r\n')}\r\n`;
+}
+
+function renderCablesDialog() {
+  const { slackMm, rackGapMm } = cableSettings();
+  const active = document.activeElement;
+  if (active?.id !== 'cables-slack') $('#cables-slack').value = slackMm;
+  if (active?.id !== 'cables-gap') $('#cables-gap').value = rackGapMm;
+  const rows = cableRows();
+  const sum = summarizeCables(rows);
+  $('#cables-empty').hidden = rows.length > 0;
+  $('#cables-table').hidden = rows.length === 0;
+  $('#cables-csv').disabled = rows.length === 0;
+  $('#cables-body').replaceChildren(
+    ...sum.groups.map((g) => el('tr', {}, el('td', {}, g.type), el('td', {}, g.length.text), el('td', { class: 'num' }, String(g.count)))),
+  );
+  $('#cables-total').textContent = `${plural(sum.count, 'cable')} · ${sum.totalM} m / ${sum.totalFt} ft in total`;
+}
+
+function openCablesDialog() {
+  showFormError('#cables-error', '');
+  renderCablesDialog();
+  $('#cables-dialog').showModal();
+}
+
+function onCableSetting(input, key, max, label) {
+  const value = Number(input.value);
+  if (input.value.trim() === '' || !Number.isInteger(value) || value < 0 || value > max) {
+    showFormError('#cables-error', `${label} must be a whole number of millimetres from 0 to ${max.toLocaleString()}.`);
+    return;
+  }
+  showFormError('#cables-error', '');
+  if (value === cableSettings()[key]) return;
+  update((s) => {
+    s.settings = { ...sanitizeSettings(s.settings), [key]: value };
+  });
+}
+
 // ---- DOM helpers ----
 
 const $ = (selector) => document.querySelector(selector);
@@ -947,6 +1046,7 @@ function scrollRackIntoView(id) {
 
 function render() {
   hideCableTip();
+  if ($('#cables-dialog')?.open) renderCablesDialog();
   indexLinks();
   renderActions();
   renderLibrary();
@@ -3531,6 +3631,7 @@ function autoScrollStep() {
 
 const sessionFile = (s) => ({
   type: 'session', version: FORMAT_VERSION, components: s.components, racks: s.racks, links: s.links, powerLinks: s.powerLinks,
+  settings: s.settings,
 });
 
 async function postJSON(url, body) {
@@ -3630,6 +3731,7 @@ async function importSession(f, fileName) {
     s.racks = racks;
     s.links = f.links ?? [];
     s.powerLinks = f.powerLinks ?? [];
+    s.settings = sanitizeSettings(f.settings);
   });
   toast(`Imported session: ${plural(f.components.length, 'component')} and ${plural(racks.length, 'rack')}.`);
 }
@@ -3726,6 +3828,12 @@ function wireEvents() {
   $('#btn-export').addEventListener('click', toggleExportMenu);
   $('#export-menu').addEventListener('keydown', onExportMenuKeydown);
   $('#btn-create-rack').addEventListener('click', () => openRackDialog());
+  $('#btn-cables').addEventListener('click', openCablesDialog);
+  $('#cables-slack').addEventListener('input', (e) => onCableSetting(e.target, 'slackMm', MAX_SLACK_MM, 'Slack'));
+  $('#cables-gap').addEventListener('input', (e) => onCableSetting(e.target, 'rackGapMm', MAX_RACK_GAP_MM, 'The gap between racks'));
+  $('#cables-csv').addEventListener('click', () => {
+    downloadBlob(new Blob([cablesCsv(cableRows())], { type: 'text/csv' }), `rack-planner-cables-${new Date().toISOString().slice(0, 10)}.csv`);
+  });
   $('#btn-create-component').addEventListener('click', () => openComponentDialog());
   $('#btn-clear').addEventListener('click', clearSession);
   $('#btn-undo').addEventListener('click', undo);

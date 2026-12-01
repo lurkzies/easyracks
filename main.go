@@ -91,6 +91,8 @@ func handleMeta(presets *Presets) http.HandlerFunc {
 				"maxPortGroups":  MaxPortGroups,
 				"maxPdusPerSide": MaxPDUsPerSide,
 				"maxOutlets":     MaxOutlets,
+				"maxSlackMm":     MaxSlackMM,
+				"maxRackGapMm":   MaxRackGapMM,
 			},
 			Categories: categories,
 			Ports:      portChoices{portRoles, oobTypes, portSpeeds, portMedia},

@@ -1057,3 +1057,10 @@ select.input { cursor: pointer; }
   .port-row > :nth-child(5) { grid-area: 1 / 4; }
   .port-rows { gap: 12px; }
 }
+
+/* Cable lengths dialog */
+.cables-table { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 13px; }
+.cables-table th, .cables-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+.cables-table th { color: var(--text-muted); font-weight: 600; }
+.cables-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.cables-total { margin: 10px 0 0; font-weight: 600; font-size: 13px; }

@@ -54,6 +54,10 @@
           <svg class="icon" aria-hidden="true"><use href="#i-component"/></svg>Create Component
         </button>
 
+        <button id="btn-cables" class="btn" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Cable Lengths
+        </button>
+
         <h2 class="section-label">Edit</h2>
         <div class="undo-row">
           <button id="btn-undo" class="btn" type="button" aria-keyshortcuts="Control+Z Meta+Z">
@@ -286,6 +290,32 @@
         <button id="pdu-delete" type="button" class="btn btn-danger-ghost push-left">Delete PDU</button>
         <button type="button" class="btn btn-outline" data-close>Cancel</button>
         <button id="pdu-submit" type="submit" class="btn btn-primary">Add PDU</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="cables-dialog" class="dialog dialog-wide" aria-labelledby="cables-title">
+    <form method="dialog">
+      <h2 id="cables-title">Cable lengths</h2>
+      <p class="dialog-sub">Lengths are estimates from standard rack dimensions, rounded up to a whole meter and foot.</p>
+      <label class="field">
+        <span class="field-label">Slack at each end (mm)</span>
+        <input id="cables-slack" class="input" type="number" min="0" max="5000" step="10">
+      </label>
+      <label class="field">
+        <span class="field-label">Gap between racks (mm)</span>
+        <input id="cables-gap" class="input" type="number" min="0" max="50000" step="50">
+      </label>
+      <p id="cables-error" class="form-error" role="alert" hidden></p>
+      <p id="cables-empty" class="dialog-sub">No cables yet. Link ports or plug in PSUs in the rear view.</p>
+      <table id="cables-table" class="cables-table">
+        <thead><tr><th>Type</th><th>Length</th><th class="num">Qty</th></tr></thead>
+        <tbody id="cables-body"></tbody>
+      </table>
+      <p id="cables-total" class="cables-total"></p>
+      <div class="dialog-actions">
+        <button id="cables-csv" type="button" class="btn btn-outline push-left">Download CSV</button>
+        <button class="btn btn-primary" value="ok" autofocus>Done</button>
       </div>
     </form>
   </dialog>
