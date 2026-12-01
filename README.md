@@ -19,6 +19,7 @@ This is a prototype: working state is kept in the browser, and a Go backend serv
 - **Power cords**: in the rear view every PSU is shown, split evenly between the unit's left and right ends (an odd one goes on the left), and can be plugged into a PDU outlet of its own type (a C13 PSU into a C13 outlet, a C19 PSU into a C19 outlet). Click a PSU and then an outlet, or an outlet and then a PSU; the PSUs or outlets that would fit are picked out, and Escape cancels. A PDU can power units in other racks. Each PSU and outlet takes one cord. Cords are drawn in their PDU's color (lightened when it's too dark to see against the rack), and can be hidden with **Power cords**. Click a plugged-in PSU or outlet to see or unplug its cord. Removing a unit or PDU unplugs its cords, and a component's PSUs can't be reduced below one that's plugged in.
 - **Dragging cables**: in the rear view, drag from a free port, PSU or outlet to what it connects to: another free port for a network link, or an outlet or PSU of the same type for a power cord. A cable follows the pointer, and the target lights up green, or red with the reason it won't fit. Drag from one that's already connected to pick up that end of its cable and plug it in somewhere else; the far end stays put. Dragging an outlet along its PDU still rearranges the outlets; drag it out of the PDU to run a cord from it. Dropping anywhere else, or Escape, changes nothing, and the canvas scrolls when you drag near its edge.
 - **Connections in the edit dialogs**: clicking a placed unit or a PDU opens its dialog with a **Connections** section. Pick an interface (a network port or PSU, or a PDU outlet) from the dropdown and type, or pick from the suggestions, what it connects to, e.g. `core-sw · port 3` or `PDU-A · outlet 5`; clear it to disconnect. You can also type something outside the plan, like `ISP handoff` or `UPS 3`; saving then asks you to confirm, since it isn't a port, PSU or outlet in the plan. The interface shows as in use, and its tooltip and link dialog name what it connects to. **Edit all** lists every interface with its connection, to change many at once. Units are named by their label (or model), with their rack and U added when two share a name. Changes apply together when you save, and nothing is saved if any is a problem: a name that doesn't match, an outlet of the wrong type, or a port or outlet that's already in use.
+- **Cable routing and lengths**: hover a cable, or a connected port, PSU or outlet, to see both of its ends and how long it must be, in meters and feet, each rounded up. Lengths are estimates from standard rack dimensions (1U is 44.45 mm, a rack is 482.6 mm wide), not from how the page looks. Cables are routed automatically: within a rack they run along the nearer side, between racks up the side facing the other rack, across an overhead tray and down again. Click a cable (or its linked port) to open its dialog, and untick **Route automatically** to route it by hand: it keeps its current path as waypoints. Click a manual cable to show its handles; drag a handle to move it, drag the cable to add a point, double-click a handle (or press Delete on it) to remove one, and Escape cancels a drag. Every change can be undone. **Cable Lengths** sets the slack added at each end and the gap between racks, lists the cable to buy by type and length, and downloads a CSV of every cable. A cable with an end outside the plan is measured to the top of its rack.
 - **Outlet numbers**: in a PDU's dialog, choose whether its outlets are numbered **Ascending** (outlet 1 at the top) or **Descending** (outlet 1 at the bottom), and whether each number is printed above its outlet (**Show numbers**). Outlets are numbered ascending, with numbers shown, unless you change it. Numbers belong to positions, like the labels on a real PDU, so they stay put when outlets are rearranged. Outlets are named by these numbers everywhere: tooltips, the connections list, cord dialogs and messages.
 - **Outlet layout**: drag an outlet to another spot on its PDU (Escape cancels), or focus it and use the up and down arrow keys. Cords move with their outlets. Changing a PDU's outlet counts keeps the custom order, adding or removing outlets at the bottom; the PDU dialog can reset it to the default (C19s first).
 - **Undo and redo**: every change to the session can be undone and redone, up to 100 steps, with the **Undo** and **Redo** buttons or Ctrl+Z and Ctrl+Shift+Z or Ctrl+Y (⌘Z and ⌘⇧Z on a Mac). The buttons' tooltips and a message say what's being undone. Saving a dialog counts as one step, however much it changes. History lasts until the page is reloaded; text fields keep their own undo.
@@ -77,7 +78,7 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 ```json
 {
   "type": "session",
-  "version": 3,
+  "version": 4,
   "components": [
     { "id": "c_8f2a", "name": "Dell R750", "category": "server", "color": "#2563eb",
       "heightU": 2, "nics": 5, "psus": 2, "psusC19": 0, "powerW": 800,
@@ -100,11 +101,13 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
     }
   ],
   "links": [
-    { "id": "l_01", "a": { "placementId": "p_01", "port": 1 }, "b": { "placementId": "p_02", "port": 1 } }
+    { "id": "l_01", "a": { "placementId": "p_01", "port": 1 }, "b": { "placementId": "p_02", "port": 1 },
+      "route": { "points": [ { "rack": "r_1", "x": -40, "y": 300 } ] } }
   ],
   "powerLinks": [
     { "id": "w_01", "psu": { "placementId": "p_01", "kind": "c13", "index": 1 }, "outlet": { "pduId": "d_01", "index": 5 } }
-  ]
+  ],
+  "settings": { "slackMm": 300, "rackGapMm": 1000 }
 }
 ```
 
@@ -117,10 +120,12 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 - **PDUs** are listed per rack under `pdus`. `side` is `left` or `right`, as seen from the rear; within a side they're listed from the rack outward. Each needs at least one outlet. `color` is optional (the default PDU color otherwise). `numbering` is `ascending` (the default) or `descending`, and `hideNumbers` stops the numbers being printed above the outlets (they're shown by default); numbering only changes how outlets are named, since outlets are always referred to by position from the top. `outlets` is an optional top-to-bottom order of `c13` and `c19` that must list exactly the PDU's outlets; without it, the C19s come first.
 - **Links** join two network ports, each given as a placement and a port numbered from 1 to its component's `nics`, counting through its port groups in order. A port can be in only one link. A session's links can span racks; a rack file holds only the links with both ends in that rack.
 - **Power links** (`powerLinks`) are power cords. A PSU is given by its placement, its type (`c13` or `c19`) and its number among that component's PSUs of that type, from 1; an outlet by its PDU and its position from the top, from 1. The outlet must be of the PSU's type, and each PSU and outlet takes one cord. A session's cords can span racks; a rack file holds only those whose PSU and PDU are both in that rack.
+- A link or power cord may have a `route`: the cable is routed by hand through `points`, each a waypoint `{ rack, x, y }` in millimetres on a rack of the file (`x` from the rack's left outer edge, so negative or above 482.6 is beside the rack; `y` up from the floor), at most 32. A cable without a `route` is routed automatically, and a `route` with no points runs straight between its ends.
+- A session's `settings` are `slackMm` (extra cable added at each end, 0 to 5000, default 300) and `rackGapMm` (the distance between neighbouring racks, 0 to 50000, default 1000). Only sessions have settings.
 - Either end of a link or power cord can instead be `{ "external": "ISP handoff" }`: text (up to 100 characters) naming something outside the plan. At most one end of each can be. A rack file counts external ends as part of the rack.
 - Rack, placement, PDU, link and power link IDs are unique across a file.
 - Categories: `server`, `switch`, `router`, `pdu`, `patch-panel`, `other`.
-- Older files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import; version 2 files have no PDUs, links or power cords.
+- Older files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import; version 2 files have no PDUs, links or power cords; version 3 files have no routes or settings, so every cable is routed automatically.
 
 What importing does:
 
