@@ -694,6 +694,29 @@ button.outlet.lifted { outline: 2px solid #93c5fd; outline-offset: 1px; transfor
 .cable-wire { stroke: var(--cable); stroke-width: var(--wire); }
 .cables:has(.hot) .cable:not(.hot) { opacity: 0.2; }
 .cable.moving { visibility: hidden; }
+/* Cables can be hovered for their details (the layer itself stays click-through). */
+.cable-casing, .cable-wire { pointer-events: stroke; }
+body.dragging .cable-casing, body.dragging .cable-wire { pointer-events: none; }
+
+.cable-tip {
+  position: fixed;
+  z-index: 900;
+  max-width: 340px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.cable-tip-type { font-weight: 600; margin-bottom: 4px; }
+.cable-tip-row { display: flex; gap: 6px; }
+.cable-tip-end { flex: none; width: 1.2em; color: var(--text-muted); font-weight: 600; }
+.cable-tip-length { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border); font-weight: 600; }
+.cable-tip-mode { display: block; font-weight: 400; color: var(--text-muted); }
 
 /* A cable being dragged follows the pointer above everything else. */
 .wire-layer {

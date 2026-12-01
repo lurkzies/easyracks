@@ -6,7 +6,9 @@
 const STORAGE_KEY = 'rackplanner.session';
 const VIEW_KEY = 'rackplanner.view';
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
-const FORMAT_VERSION = 3;
+const FORMAT_VERSION = 4;
+const DEFAULT_SLACK_MM = 300; // extra cable at each end
+const DEFAULT_RACK_GAP_MM = 1000; // between neighbouring racks
 
 const app = {
   meta: { version: FORMAT_VERSION, limits: {}, categories: [], presets: [] }, // from GET /api/meta
@@ -500,15 +502,129 @@ function renumberCords(s, pduId, moved) {
   });
 }
 
-// hoverLink highlights a link or cord, its ends and its cable while a port is hovered or focused.
+// hoverLink highlights a link or cord, its ends and its cable while a port is
+// hovered or focused, and shows what the cable joins and how long it must be.
 function hoverLink(id) {
   if (!id) return {};
   return {
-    onpointerenter: () => highlightLink(id, true),
-    onpointerleave: () => highlightLink(id, false),
-    onfocus: () => highlightLink(id, true),
-    onblur: () => highlightLink(id, false),
+    onpointerenter: (e) => { highlightLink(id, true); showCableTip(id, e); },
+    onpointermove: (e) => moveCableTip(e),
+    onpointerleave: () => { highlightLink(id, false); hideCableTip(); },
+    onfocus: (e) => { highlightLink(id, true); showCableTip(id, e); },
+    onblur: () => { highlightLink(id, false); hideCableTip(); },
   };
+}
+
+// ---- Cable lengths ----
+// Lengths are estimated from the model (see geometry.js), not from the page.
+
+const cableSettings = () => ({ slackMm: DEFAULT_SLACK_MM, rackGapMm: DEFAULT_RACK_GAP_MM, ...app.state.settings });
+
+function geometryLayout() {
+  const racks = app.state.racks.map((r) => ({
+    id: r.id, heightU: r.heightU, pdus: { left: pdusOn(r, 'left').length, right: pdusOn(r, 'right').length },
+  }));
+  return Geometry.layout(racks, { rackGapMm: cableSettings().rackGapMm });
+}
+
+// A position is { rack, x, y } in mm; null when the end isn't in the plan.
+function portPosition(e) {
+  const found = locatePlacement(e.placementId);
+  const c = found && componentOf(found.p);
+  if (!c || !(e.port >= 1)) return null;
+  const groups = portGroups(c).filter((g) => g.count > 0).map((g) => g.count);
+  if (e.port > groups.reduce((a, b) => a + b, 0)) return null;
+  const at = Geometry.portPoint({ heightU: c.heightU, startU: found.p.startU, groups, port: e.port });
+  return { rack: found.rack.id, ...at };
+}
+
+function psuPosition(r) {
+  const found = locatePlacement(r.placementId);
+  const c = found && componentOf(found.p);
+  if (!c) return null;
+  const kinds = psuKinds(c);
+  const index = r.kind === 'c13' ? r.index - 1 : c.psus + r.index - 1;
+  if (!(r.index >= 1) || index >= kinds.length) return null;
+  const at = Geometry.psuPoint({ heightU: c.heightU, startU: found.p.startU, total: kinds.length, index });
+  return { rack: found.rack.id, ...at };
+}
+
+function outletPosition(r) {
+  const found = locatePdu(r.pduId);
+  if (!found || !(r.index >= 1)) return null;
+  const { rack, d } = found;
+  const outlets = pduOutlets(d).length;
+  if (r.index > outlets) return null;
+  const at = Geometry.outletPoint({
+    rackHeightU: rack.heightU, side: d.side, slot: pdusOn(rack, d.side).indexOf(d),
+    outlets, hideNumbers: !!d.hideNumbers, index: r.index - 1,
+  });
+  return { rack: rack.id, ...at };
+}
+
+// cableInfo describes a network link or power cord by ID: what it joins, its
+// type, and its length. An end outside the plan can't be placed, so the cable
+// is measured to the overhead tray above the rack at the other end.
+function cableInfo(id) {
+  const link = app.state.links.find((l) => l.id === id);
+  const cord = !link && app.state.powerLinks.find((w) => w.id === id);
+  if (!link && !cord) return null;
+  const ends = link
+    ? [{ name: endName(link.a), at: isOutside(link.a) ? null : portPosition(link.a) },
+      { name: endName(link.b), at: isOutside(link.b) ? null : portPosition(link.b) }]
+    : [{ name: psuName(cord.psu), at: isOutside(cord.psu) ? null : psuPosition(cord.psu) },
+      { name: outletName(cord.outlet), at: isOutside(cord.outlet) ? null : outletPosition(cord.outlet) }];
+  const spec = link && !isOutside(link.a) ? endSpec(link.a) : link && endSpec(link.b);
+  const type = link
+    ? `Network cable${spec ? ` (${portKind(spec) || 'ethernet'})` : ''}`
+    : `Power cord (${(cord.psu.kind ?? outletKind(cord.outlet) ?? '').toUpperCase()})`;
+  const lay = geometryLayout();
+  const [a, b] = ends.map((e) => e.at);
+  let length = null;
+  let partial = false;
+  if (a || b) {
+    const known = a ?? b;
+    const other = a && b ? b : { rack: known.rack, x: known.x, y: lay.tray() };
+    partial = !(a && b);
+    const route = (link ?? cord).route ?? null;
+    length = Geometry.formatLength(Geometry.cableLength(a ?? other, a ? other : known, route, lay, cableSettings().slackMm));
+  }
+  return { ends, type, length, partial, manual: !!(link ?? cord).route };
+}
+
+let cableTip = null;
+
+function showCableTip(id, e) {
+  hideCableTip();
+  const info = cableInfo(id);
+  if (!info) return;
+  const row = (label, text) => el('div', { class: 'cable-tip-row' }, el('span', { class: 'cable-tip-end' }, label), text);
+  cableTip = el('div', { class: 'cable-tip', role: 'tooltip' },
+    el('div', { class: 'cable-tip-type' }, info.type),
+    row('A', info.ends[0].name),
+    row('B', info.ends[1].name),
+    el('div', { class: 'cable-tip-length' },
+      info.length ? `${info.length.text}${info.partial ? ' (to the top of the rack; the outside end isn\u2019t measured)' : ''}` : 'Length unknown',
+      el('span', { class: 'cable-tip-mode' }, info.manual ? 'manual route' : 'automatic route')),
+  );
+  document.body.append(cableTip);
+  moveCableTip(e);
+}
+
+function moveCableTip(e) {
+  if (!cableTip) return;
+  const box = e.currentTarget?.getBoundingClientRect?.();
+  const x = e.clientX || (box ? box.left + box.width / 2 : 0);
+  const y = e.clientY || (box ? box.bottom : 0);
+  const w = cableTip.offsetWidth;
+  const h = cableTip.offsetHeight;
+  cableTip.style.left = `${Math.max(8, Math.min(x + 14, window.innerWidth - w - 8))}px`;
+  cableTip.style.top = `${y + 18 + h > window.innerHeight ? Math.max(8, y - h - 14) : y + 18}px`;
+}
+
+function hideCableTip() {
+  cableTip?.remove();
+  cableTip = null;
 }
 
 // Network cables are all one neutral color; only power cords are colored (by their PDU).
@@ -773,6 +889,7 @@ function scrollRackIntoView(id) {
 // ---- Rendering ----
 
 function render() {
+  hideCableTip();
   indexLinks();
   renderActions();
   renderLibrary();
@@ -1102,7 +1219,7 @@ function portButton(p, c, port, g) {
     'data-end': endKey(end),
     'data-link-id': link?.id,
     'aria-label': label,
-    title: label,
+    title: link ? null : label, // a linked port gets the cable tooltip instead
     onclick: () => onPortClick(end),
     onpointerdown: (e) => beginWire(e, e.currentTarget),
     ...hoverLink(link?.id),
@@ -1135,7 +1252,7 @@ function psuButton(p, ref) {
     'data-psu': psuKey(ref),
     'data-link-id': cord?.id,
     'aria-label': label,
-    title: label,
+    title: cord ? null : label,
     onclick: () => onPsuClick(ref),
     onpointerdown: (e) => beginWire(e, e.currentTarget),
     ...hoverLink(cord?.id),
@@ -1212,7 +1329,7 @@ function outletButton(rack, d, name, kind, i, count) {
     'data-num': String(outletNumber(d, i + 1)),
     'data-outlet': outletKey(ref),
     'data-link-id': cord?.id,
-    title: `${what}\nClick to plug in a PSU · drag to move`,
+    title: cord ? null : `${what}\nClick to plug in a PSU · drag to move`,
     'aria-label': `${name}, ${what}. Enter plugs in a PSU; arrow keys move it.`,
     onclick: () => onOutletClick(ref),
     onpointerdown: (e) => beginOutletDrag(e, rack.id, d.id),
@@ -1258,10 +1375,14 @@ function drawCables() {
     const sag = Math.min(90, 14 + Math.hypot(b.x - a.x, b.y - a.y) * 0.18);
     const d = `M${a.x},${a.y} C${a.x},${a.y + sag} ${b.x},${b.y + sag} ${b.x},${b.y}`;
     // Each cable has a dark edge, so it shows on colored units and on the light canvas.
-    svg.append(svgEl('g', { class: `cable ${kind}`, 'data-link-id': id, style: `--cable: ${color}` },
+    const g = svgEl('g', { class: `cable ${kind}`, 'data-link-id': id, style: `--cable: ${color}` },
       svgEl('path', { class: 'cable-casing', d }),
       svgEl('path', { class: 'cable-wire', d }),
-    ));
+    );
+    g.addEventListener('pointerenter', (e) => { highlightLink(id, true); showCableTip(id, e); });
+    g.addEventListener('pointermove', moveCableTip);
+    g.addEventListener('pointerleave', () => { highlightLink(id, false); hideCableTip(); });
+    svg.append(g);
   };
   const at = (attr, key) => pointOf(`[${attr}="${CSS.escape(key)}"]`);
   for (const l of links) cable(l.id, at('data-end', endKey(l.a)), at('data-end', endKey(l.b)), cableColor(l.id), 'network');
@@ -2772,6 +2893,7 @@ function applyWire(w, t) {
 }
 
 function beginWire(e, node, now = false) {
+  hideCableTip();
   // An outlet drag that leaves its PDU hands over mid-move (now), when there's no button to check.
   if ((!now && e.button !== 0) || wire || drag || outletDrag || !isRear()) return;
   wire = {
