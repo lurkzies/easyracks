@@ -390,10 +390,21 @@ function linksAmong(links, racks) {
     && !(isOutside(l.a) && isOutside(l.b)));
 }
 
+// Waypoints on a rack that's gone are dropped; the cable stays manually routed.
+function pruneRoutes(s) {
+  const ids = new Set(s.racks.map((r) => r.id));
+  for (const item of [...s.links, ...s.powerLinks]) {
+    if (item.route?.points.some((p) => !ids.has(p.rack))) {
+      item.route = { points: item.route.points.filter((p) => ids.has(p.rack)) };
+    }
+  }
+}
+
 function pruneLinks(s) {
   s.links = linksAmong(s.links, s.racks);
   if (linking && !linksAmong([{ a: linking, b: linking }], s.racks).length) linking = null;
   s.powerLinks = cordsAmong(s.powerLinks, s.racks);
+  pruneRoutes(s);
   if (powering) {
     const { placements, pdus } = rackContents(s.racks);
     const ok = powering.psu ? psuExists(powering.psu, placements) : outletKindIn(powering.outlet, pdus);
@@ -562,10 +573,10 @@ function outletPosition(r) {
   return { rack: rack.id, ...at };
 }
 
-// cableInfo describes a network link or power cord by ID: what it joins, its
-// type, and its length. An end outside the plan can't be placed, so the cable
-// is measured to the overhead tray above the rack at the other end.
-function cableInfo(id) {
+// findCable looks up a network link or power cord by ID: { link } or { cord },
+// with its two ends, each { name, at }: at is a position in mm, or null for an
+// end outside the plan (or one that can't be placed).
+function findCable(id) {
   const link = app.state.links.find((l) => l.id === id);
   const cord = !link && app.state.powerLinks.find((w) => w.id === id);
   if (!link && !cord) return null;
@@ -574,6 +585,16 @@ function cableInfo(id) {
       { name: endName(link.b), at: isOutside(link.b) ? null : portPosition(link.b) }]
     : [{ name: psuName(cord.psu), at: isOutside(cord.psu) ? null : psuPosition(cord.psu) },
       { name: outletName(cord.outlet), at: isOutside(cord.outlet) ? null : outletPosition(cord.outlet) }];
+  return { link, cord, ends };
+}
+
+// cableInfo describes a network link or power cord by ID: what it joins, its
+// type, and its length. An end outside the plan can't be placed, so the cable
+// is measured to the overhead tray above the rack at the other end.
+function cableInfo(id) {
+  const found = findCable(id);
+  if (!found) return null;
+  const { link, cord, ends } = found;
   const spec = link && !isOutside(link.a) ? endSpec(link.a) : link && endSpec(link.b);
   const type = link
     ? `Network cable${spec ? ` (${portKind(spec) || 'ethernet'})` : ''}`
@@ -590,6 +611,39 @@ function cableInfo(id) {
     length = Geometry.formatLength(Geometry.cableLength(a ?? other, a ? other : known, route, lay, cableSettings().slackMm));
   }
   return { ends, type, length, partial, manual: !!(link ?? cord).route };
+}
+
+// The rack nearest a point on the floor, to anchor a waypoint to.
+function nearestRack(lay, floorX) {
+  let best = null;
+  for (const r of app.state.racks) {
+    const d = Math.abs(floorX - (lay.rackX(r.id) + Geometry.RACK_W_MM / 2));
+    if (!best || d < best.d) best = { id: r.id, d };
+  }
+  return best?.id;
+}
+
+// seedRoute is the route a cable starts with when it's switched to manual: the
+// bends of its automatic path, so nothing moves until it's edited.
+function seedRoute(id) {
+  const { ends } = findCable(id);
+  const [a, b] = ends.map((e) => e.at);
+  if (!a || !b) return { points: [] };
+  const lay = geometryLayout();
+  const path = Geometry.autoRoute(a, b, lay);
+  return { points: path.slice(1, -1).map((p) => Geometry.fromFloor(p, nearestRack(lay, p.x), lay)) };
+}
+
+// setCableRoute switches a cable between automatic (manual = false) and manual routing.
+function setCableRoute(id, manual) {
+  const route = manual ? seedRoute(id) : null;
+  update((s) => {
+    const item = s.links.find((l) => l.id === id) ?? s.powerLinks.find((w) => w.id === id);
+    if (!item) return;
+    if (route) item.route = route;
+    else delete item.route;
+  });
+  toast(manual ? 'Cable is now routed by hand.' : 'Cable is now routed automatically.');
 }
 
 let cableTip = null;
@@ -704,11 +758,13 @@ function uniqueRackName(name) {
 function copyRack(rack, name = rack.name, links = [], cords = []) {
   const ids = new Map(rack.placements.map((p) => [p.id, newId('p')]));
   const pduIds = new Map((rack.pdus ?? []).map((d) => [d.id, newId('d')]));
+  const newRackId = newId('r');
+  const reroute = (item) => (item.route ? { route: { points: item.route.points.map((p) => ({ ...p, rack: newRackId })) } } : {});
   const remap = (e) => (isOutside(e) ? { ...e } : { placementId: ids.get(e.placementId), port: e.port });
   const inRack = (e) => isOutside(e) || ids.has(e.placementId);
   return {
     rack: {
-      id: newId('r'),
+      id: newRackId,
       name,
       heightU: rack.heightU,
       placements: rack.placements.map((p) => ({ ...p, id: ids.get(p.id) })),
@@ -716,13 +772,14 @@ function copyRack(rack, name = rack.name, links = [], cords = []) {
     },
     links: links
       .filter((l) => inRack(l.a) && inRack(l.b))
-      .map((l) => ({ id: newId('l'), a: remap(l.a), b: remap(l.b) })),
+      .map((l) => ({ id: newId('l'), a: remap(l.a), b: remap(l.b), ...reroute(l) })),
     powerLinks: cords
       .filter((w) => inRack(w.psu) && (isOutside(w.outlet) || pduIds.has(w.outlet.pduId)))
       .map((w) => ({
         id: newId('w'),
         psu: isOutside(w.psu) ? { ...w.psu } : { ...w.psu, placementId: ids.get(w.psu.placementId) },
         outlet: isOutside(w.outlet) ? { ...w.outlet } : { ...w.outlet, pduId: pduIds.get(w.outlet.pduId) },
+        ...reroute(w),
       })),
   };
 }
@@ -1370,10 +1427,30 @@ function drawCables() {
     };
   };
   const svg = svgEl('svg', { class: 'cables', 'aria-hidden': 'true' });
-  const cable = (id, a, b, color, kind) => {
+  // A waypoint is in mm on its rack (see geometry.js); on screen it maps onto the rack's frame.
+  const waypoint = (p) => {
+    const rack = rackElement(p.rack);
+    if (!rack) return null;
+    const box = rack.getBoundingClientRect();
+    const css = getComputedStyle(rack);
+    const left = box.left + parseFloat(css.paddingLeft);
+    const width = box.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    const floor = box.bottom - parseFloat(css.paddingBottom);
+    return {
+      x: left + (p.x * width) / Geometry.RACK_W_MM - origin.left,
+      y: floor - (p.y * U_PX) / Geometry.U_MM - origin.top,
+    };
+  };
+  const cable = (id, a, b, color, kind, route) => {
     if (!a || !b) return;
-    const sag = Math.min(90, 14 + Math.hypot(b.x - a.x, b.y - a.y) * 0.18);
-    const d = `M${a.x},${a.y} C${a.x},${a.y + sag} ${b.x},${b.y + sag} ${b.x},${b.y}`;
+    let d;
+    if (route) {
+      const via = route.points.map(waypoint).filter(Boolean);
+      d = `M${[a, ...via, b].map((p) => `${p.x},${p.y}`).join(' L')}`;
+    } else {
+      const sag = Math.min(90, 14 + Math.hypot(b.x - a.x, b.y - a.y) * 0.18);
+      d = `M${a.x},${a.y} C${a.x},${a.y + sag} ${b.x},${b.y + sag} ${b.x},${b.y}`;
+    }
     // Each cable has a dark edge, so it shows on colored units and on the light canvas.
     const g = svgEl('g', { class: `cable ${kind}`, 'data-link-id': id, style: `--cable: ${color}` },
       svgEl('path', { class: 'cable-casing', d }),
@@ -1385,8 +1462,8 @@ function drawCables() {
     svg.append(g);
   };
   const at = (attr, key) => pointOf(`[${attr}="${CSS.escape(key)}"]`);
-  for (const l of links) cable(l.id, at('data-end', endKey(l.a)), at('data-end', endKey(l.b)), cableColor(l.id), 'network');
-  for (const w of cords) cable(w.id, at('data-psu', psuKey(w.psu)), at('data-outlet', outletKey(w.outlet)), cordColor(w), 'power');
+  for (const l of links) cable(l.id, at('data-end', endKey(l.a)), at('data-end', endKey(l.b)), cableColor(l.id), 'network', l.route);
+  for (const w of cords) cable(w.id, at('data-psu', psuKey(w.psu)), at('data-outlet', outletKey(w.outlet)), cordColor(w), 'power', w.route);
   row.append(svg);
 }
 
@@ -2156,7 +2233,19 @@ function cancelLinking() {
 // button to remove it.
 let removeShownLink = null;
 
-function showLinkDialog(title, color, ends, remove, notes = []) {
+// refreshRouteControls shows how the cable in the link dialog is routed, and its length.
+function refreshRouteControls(id) {
+  const info = cableInfo(id);
+  $('#link-auto').checked = !info?.manual;
+  $('#link-length').textContent = info?.length
+    ? `${info.length.text}${info.partial ? ' (to the top of the rack; the outside end isn\u2019t measured)' : ''}`
+    : 'Length unknown';
+}
+
+function showLinkDialog(title, color, ends, remove, notes = [], id = null) {
+  shownCableId = id;
+  $('#link-route').hidden = !id;
+  if (id) refreshRouteControls(id);
   $('#link-title').textContent = title;
   $('#link-notes').replaceChildren(...notes.map((n) => el('li', {}, n)));
   $('#link-ends').replaceChildren(...ends.map(([name, place]) => el('li', {},
@@ -2167,6 +2256,8 @@ function showLinkDialog(title, color, ends, remove, notes = []) {
   removeShownLink = remove;
   $('#link-dialog').showModal();
 }
+
+let shownCableId = null;
 
 function openLinkDialog(id) {
   const link = app.state.links.find((l) => l.id === id);
@@ -2182,7 +2273,7 @@ function openLinkDialog(id) {
       s.links = s.links.filter((l) => l.id !== id);
     });
     toast(`Removed the link between ${endName(link.a)} and ${endName(link.b)}.`);
-  }, linkNotes(link.a, link.b));
+  }, linkNotes(link.a, link.b), id);
 }
 
 function openCordDialog(id) {
@@ -2203,7 +2294,7 @@ function openCordDialog(id) {
       s.powerLinks = s.powerLinks.filter((w) => w.id !== id);
     });
     toast(`Unplugged ${psuName(cord.psu)} from ${outletName(cord.outlet)}.`);
-  });
+  }, [], id);
 }
 
 function removeLink() {
@@ -3534,6 +3625,11 @@ function wireEvents() {
     $('#pdu-order-note').hidden = true;
   });
   $('#link-remove').addEventListener('click', removeLink);
+  $('#link-auto').addEventListener('change', (e) => {
+    if (!shownCableId) return;
+    setCableRoute(shownCableId, !e.target.checked);
+    refreshRouteControls(shownCableId);
+  });
 
   // Any [data-close] button closes the dialog it sits in.
   for (const button of document.querySelectorAll('dialog [data-close]')) {

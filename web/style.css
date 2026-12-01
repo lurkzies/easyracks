@@ -749,6 +749,10 @@ body.dragging .cables { opacity: 0.2; }
 .link-end-where { font-size: 12.5px; color: var(--text-muted); }
 .link-notes { margin: 14px 0 0; padding: 8px 10px 8px 26px; border-radius: 6px; background: var(--surface-2); color: var(--warn-text); font-size: 13px; }
 .link-notes:empty { display: none; }
+.link-route { margin-top: 14px; font-size: 13px; }
+.link-route .check { display: flex; align-items: center; gap: 8px; }
+.link-length { margin: 6px 0 0; color: var(--text-muted); }
+.link-length strong { color: var(--text); }
 
 /* ---- Drag and drop ---- */
 
