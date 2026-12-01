@@ -10,7 +10,7 @@ const Geometry = (() => {
   const RACK_W_MM = 482.6; // 19-inch rack, outer edge to outer edge
   const PDU_W_MM = 60; // a PDU strip beside the rack
   const CHANNEL_MM = 40; // cable channel just outside the PDU strips
-  const TRAY_MM = 200; // overhead tray above the tallest rack
+  const TRAY_MM = 100; // overhead tray above the tallest rack
   const PORT_PITCH_MM = 18;
   const GROUP_GAP_MM = 24;
   const PORTS_LEFT_MM = 60; // first port group starts here, clear of the PSUs

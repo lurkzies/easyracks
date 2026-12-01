@@ -659,7 +659,7 @@ function showCableTip(id, e) {
     row('B', info.ends[1].name),
     el('div', { class: 'cable-tip-length' },
       info.length ? `${info.length.text}${info.partial ? ' (to the top of the rack; the outside end isn\u2019t measured)' : ''}` : 'Length unknown',
-      el('span', { class: 'cable-tip-mode' }, info.manual ? 'manual route' : 'automatic route')),
+      el('span', { class: 'cable-tip-mode' }, info.manual ? 'manual route · click to edit its points' : 'automatic route · click for options')),
   );
   document.body.append(cableTip);
   moveCableTip(e);
@@ -1406,7 +1406,151 @@ function svgEl(tag, attrs = {}, ...children) {
   return node;
 }
 
+// ---- Manual routes ----
+// A manually routed cable shows round handles on its waypoints once it's
+// clicked. Drag a handle to move it, drag the cable itself to add one, and
+// double-click (or press Delete on) a handle to remove it. Escape cancels a drag.
+
+let selectedCable = null; // ID of the cable showing handles
+let routeDrag = null; // { id, index, points, insert, start, moved }: a waypoint being dragged
+
+// rackFrame is where a rack's mm coordinates land on screen (client pixels):
+// x runs across its frame from `left`, y up from `floor`.
+function rackFrame(rackId) {
+  const rack = rackElement(rackId);
+  if (!rack) return null;
+  const box = rack.getBoundingClientRect();
+  const css = getComputedStyle(rack);
+  const padL = parseFloat(css.paddingLeft);
+  return {
+    left: box.left + padL,
+    width: box.width - padL - parseFloat(css.paddingRight),
+    floor: box.bottom - parseFloat(css.paddingBottom),
+  };
+}
+
+// waypointToClient maps { rack, x, y } in mm to client pixels, or null if the rack isn't on screen.
+function waypointToClient(p) {
+  const f = rackFrame(p.rack);
+  if (!f) return null;
+  return { x: f.left + (p.x * f.width) / Geometry.RACK_W_MM, y: f.floor - (p.y * U_PX) / Geometry.U_MM };
+}
+
+// clientToWaypoint is the reverse, anchoring to the rack nearest the point sideways.
+function clientToWaypoint(x, y) {
+  let best = null;
+  for (const r of app.state.racks) {
+    const f = rackFrame(r.id);
+    if (!f) continue;
+    const d = x < f.left ? f.left - x : x > f.left + f.width ? x - f.left - f.width : 0;
+    if (!best || d < best.d) best = { d, f, id: r.id };
+  }
+  if (!best) return null;
+  const round = (v) => Math.round(v * 10) / 10;
+  return {
+    rack: best.id,
+    x: round(((x - best.f.left) * Geometry.RACK_W_MM) / best.f.width),
+    y: round(((best.f.floor - y) * Geometry.U_MM) / U_PX),
+  };
+}
+
+const cableItem = (id) => app.state.links.find((l) => l.id === id) ?? app.state.powerLinks.find((w) => w.id === id);
+
+function selectCable(id) {
+  if (selectedCable === id) return;
+  selectedCable = id;
+  drawCables();
+}
+
+// The route being drawn: the dragged copy while a waypoint is in the air.
+const routeOf = (item) => (routeDrag?.id === item.id ? { points: routeDrag.points } : item.route);
+
+// beginRouteDrag starts dragging waypoint `index` of a cable, or (insert) a
+// new waypoint that goes in at `index` once the pointer has moved.
+function beginRouteDrag(e, id, index, insert) {
+  const item = cableItem(id);
+  if (e.button !== 0 || !item?.route || routeDrag || wire || drag || outletDrag) return;
+  e.preventDefault();
+  e.stopPropagation();
+  hideCableTip();
+  routeDrag = { id, index, points: item.route.points.map((p) => ({ ...p })), insert, start: { x: e.clientX, y: e.clientY }, moved: false };
+  document.addEventListener('pointermove', onRouteMove);
+  document.addEventListener('pointerup', onRouteEnd);
+  document.addEventListener('pointercancel', cancelRouteDrag);
+}
+
+function onRouteMove(e) {
+  const r = routeDrag;
+  if (!r) return;
+  if (!r.moved) {
+    if (Math.hypot(e.clientX - r.start.x, e.clientY - r.start.y) < DRAG_THRESHOLD_PX) return;
+    r.moved = true;
+    if (r.insert) r.points.splice(r.index, 0, { ...r.points[r.index - 1] ?? r.points[0] ?? { rack: app.state.racks[0].id, x: 0, y: 0 } });
+    document.body.classList.add('routing');
+  }
+  const p = clientToWaypoint(e.clientX, e.clientY);
+  if (p) r.points[r.index] = p;
+  drawCables();
+}
+
+function endRouteDrag() {
+  document.removeEventListener('pointermove', onRouteMove);
+  document.removeEventListener('pointerup', onRouteEnd);
+  document.removeEventListener('pointercancel', cancelRouteDrag);
+  document.body.classList.remove('routing');
+  const r = routeDrag;
+  routeDrag = null;
+  return r;
+}
+
+function onRouteEnd() {
+  const r = endRouteDrag();
+  if (!r?.moved) return;
+  suppressCableClick = true;
+  setTimeout(() => { suppressCableClick = false; });
+  setRoutePoints(r.id, r.points, r.insert ? 'Added a point to the cable route.' : 'Moved a point of the cable route.');
+}
+
+// cancelRouteDrag (Escape) puts the waypoint back.
+function cancelRouteDrag() {
+  if (!routeDrag) return false;
+  endRouteDrag();
+  drawCables();
+  return true;
+}
+
+let suppressCableClick = false;
+
+function setRoutePoints(id, points, message) {
+  update((s) => {
+    const item = s.links.find((l) => l.id === id) ?? s.powerLinks.find((w) => w.id === id);
+    if (item?.route) item.route = { points };
+  });
+  toast(message);
+}
+
+function removeRoutePoint(id, index) {
+  const item = cableItem(id);
+  if (!item?.route) return;
+  setRoutePoints(id, item.route.points.filter((_, i) => i !== index), 'Removed a point from the cable route.');
+}
+
+// segmentToward finds where a new waypoint goes: the index in the route's
+// points after the segment of the drawn path (end A, points, end B) nearest the pointer.
+function nearestSegment(path, x, y) {
+  let best = { i: 0, d: Infinity };
+  for (let i = 0; i < path.length - 1; i++) {
+    const [a, b] = [path[i], path[i + 1]];
+    const len2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+    const t = len2 ? Math.max(0, Math.min(1, ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / len2)) : 0;
+    const d = Math.hypot(x - (a.x + t * (b.x - a.x)), y - (a.y + t * (b.y - a.y)));
+    if (d < best.d) best = { i, d };
+  }
+  return best.i;
+}
+
 function drawCables() {
+  if (selectedCable && !cableItem(selectedCable)?.route) selectedCable = null;
   const row = document.querySelector('#rack-view .rack-row');
   row?.querySelector('.cables')?.remove();
   if (!row || !isRear()) return;
@@ -1427,26 +1571,33 @@ function drawCables() {
     };
   };
   const svg = svgEl('svg', { class: 'cables', 'aria-hidden': 'true' });
-  // A waypoint is in mm on its rack (see geometry.js); on screen it maps onto the rack's frame.
   const waypoint = (p) => {
-    const rack = rackElement(p.rack);
-    if (!rack) return null;
-    const box = rack.getBoundingClientRect();
-    const css = getComputedStyle(rack);
-    const left = box.left + parseFloat(css.paddingLeft);
-    const width = box.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-    const floor = box.bottom - parseFloat(css.paddingBottom);
-    return {
-      x: left + (p.x * width) / Geometry.RACK_W_MM - origin.left,
-      y: floor - (p.y * U_PX) / Geometry.U_MM - origin.top,
-    };
+    const c = waypointToClient(p);
+    return c && { x: c.x - origin.left, y: c.y - origin.top };
   };
-  const cable = (id, a, b, color, kind, route) => {
+  const handles = [];
+  const cable = (item, a, b, color, kind) => {
     if (!a || !b) return;
+    const { id } = item;
+    const route = routeOf(item);
     let d;
     if (route) {
       const via = route.points.map(waypoint).filter(Boolean);
       d = `M${[a, ...via, b].map((p) => `${p.x},${p.y}`).join(' L')}`;
+      if (id === selectedCable) {
+        via.forEach((p, i) => {
+          const h = svgEl('circle', { class: 'route-handle', cx: p.x, cy: p.y, r: 6, tabindex: 0, 'aria-label': `Waypoint ${i + 1} of the cable route. Drag to move, Delete to remove.` });
+          h.addEventListener('pointerdown', (e) => beginRouteDrag(e, id, i, false));
+          h.addEventListener('dblclick', () => removeRoutePoint(id, i));
+          h.addEventListener('keydown', (e) => {
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+              e.preventDefault();
+              removeRoutePoint(id, i);
+            }
+          });
+          handles.push(h);
+        });
+      }
     } else {
       const sag = Math.min(90, 14 + Math.hypot(b.x - a.x, b.y - a.y) * 0.18);
       d = `M${a.x},${a.y} C${a.x},${a.y + sag} ${b.x},${b.y + sag} ${b.x},${b.y}`;
@@ -1456,14 +1607,29 @@ function drawCables() {
       svgEl('path', { class: 'cable-casing', d }),
       svgEl('path', { class: 'cable-wire', d }),
     );
-    g.addEventListener('pointerenter', (e) => { highlightLink(id, true); showCableTip(id, e); });
+    if (route && id === selectedCable) g.classList.add('selected');
+    g.addEventListener('pointerenter', (e) => { if (!routeDrag) { highlightLink(id, true); showCableTip(id, e); } });
     g.addEventListener('pointermove', moveCableTip);
     g.addEventListener('pointerleave', () => { highlightLink(id, false); hideCableTip(); });
+    // Dragging a selected manual cable adds a waypoint; clicking one selects it.
+    // Clicking an automatic cable opens its dialog, where it can be switched to manual.
+    g.addEventListener('pointerdown', (e) => {
+      if (!route || id !== selectedCable) return;
+      const path = [a, ...route.points.map(waypoint).filter(Boolean), b];
+      beginRouteDrag(e, id, nearestSegment(path, e.clientX - origin.left, e.clientY - origin.top), true);
+    });
+    g.addEventListener('click', () => {
+      if (suppressCableClick) return;
+      if (route) selectCable(id);
+      else if (kind === 'power') openCordDialog(id);
+      else openLinkDialog(id);
+    });
     svg.append(g);
   };
   const at = (attr, key) => pointOf(`[${attr}="${CSS.escape(key)}"]`);
-  for (const l of links) cable(l.id, at('data-end', endKey(l.a)), at('data-end', endKey(l.b)), cableColor(l.id), 'network', l.route);
-  for (const w of cords) cable(w.id, at('data-psu', psuKey(w.psu)), at('data-outlet', outletKey(w.outlet)), cordColor(w), 'power', w.route);
+  for (const l of links) cable(l, at('data-end', endKey(l.a)), at('data-end', endKey(l.b)), cableColor(l.id), 'network');
+  for (const w of cords) cable(w, at('data-psu', psuKey(w.psu)), at('data-outlet', outletKey(w.outlet)), cordColor(w), 'power');
+  svg.append(...handles); // above every cable
   row.append(svg);
 }
 
@@ -3641,13 +3807,22 @@ function wireEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (cancelDrag() || cancelOutletDrag() || cancelWire()) {
+    if (cancelDrag() || cancelOutletDrag() || cancelWire() || cancelRouteDrag()) {
       e.preventDefault();
     } else if (!document.querySelector('dialog[open]') && cancelLinking()) {
       e.preventDefault();
     } else if (!$('#export-menu').hidden) {
       closeExportMenu();
       $('#btn-export').focus();
+    } else if (selectedCable && !document.querySelector('dialog[open]')) {
+      selectedCable = null;
+      drawCables();
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (selectedCable && !routeDrag && !e.target.closest?.('.cable, .route-handle')) {
+      selectedCable = null;
+      drawCables();
     }
   });
   // Once a touch drag is under way, keep the page from scrolling under the finger,

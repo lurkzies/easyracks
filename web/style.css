@@ -697,6 +697,17 @@ button.outlet.lifted { outline: 2px solid #93c5fd; outline-offset: 1px; transfor
 /* Cables can be hovered for their details (the layer itself stays click-through). */
 .cable-casing, .cable-wire { pointer-events: stroke; }
 body.dragging .cable-casing, body.dragging .cable-wire { pointer-events: none; }
+.cable-wire, .cable-casing { cursor: pointer; }
+.cable.selected .cable-wire { stroke-dasharray: 7 4; }
+.route-handle {
+  fill: #fff;
+  stroke: var(--accent, #2563eb);
+  stroke-width: 2.5px;
+  cursor: grab;
+  pointer-events: all;
+}
+.route-handle:hover, .route-handle:focus-visible { fill: var(--accent, #2563eb); outline: none; }
+body.routing, body.routing * { cursor: grabbing !important; }
 
 .cable-tip {
   position: fixed;
