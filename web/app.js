@@ -674,7 +674,7 @@ function showCableTip(id, e) {
     row('B', info.ends[1].name),
     el('div', { class: 'cable-tip-length' },
       info.length ? `${info.length.text}${info.partial ? ' (to the top of the rack; the outside end isn\u2019t measured)' : ''}` : 'Length unknown',
-      el('span', { class: 'cable-tip-mode' }, info.manual ? 'manual route · click to edit its points' : 'automatic route · click for options')),
+      el('span', { class: 'cable-tip-mode' }, info.manual ? 'manual route · click to edit its points · right-click for options' : 'automatic route · click or right-click for options')),
   );
   document.body.append(cableTip);
   moveCableTip(e);
@@ -1046,6 +1046,7 @@ function scrollRackIntoView(id) {
 
 function render() {
   hideCableTip();
+  closeCableMenu();
   if ($('#cables-dialog')?.open) renderCablesDialog();
   indexLinks();
   renderActions();
@@ -1556,6 +1557,57 @@ function clientToWaypoint(x, y) {
 
 const cableItem = (id) => app.state.links.find((l) => l.id === id) ?? app.state.powerLinks.find((w) => w.id === id);
 
+// ---- Cable context menu ----
+// Right-clicking a cable (or one of its handles) opens a menu for it, since its
+// ports are often hidden under the cable itself.
+
+let cableMenu = null;
+
+function closeCableMenu() {
+  cableMenu?.remove();
+  cableMenu = null;
+}
+
+function openCableMenu(e, id) {
+  e.preventDefault();
+  hideCableTip();
+  closeCableMenu();
+  const item = cableItem(id);
+  const info = cableInfo(id);
+  if (!item || !info) return;
+  const isCord = app.state.powerLinks.some((w) => w.id === id);
+  const entries = [
+    ['Cable details\u2026', 'Ends, length and remove', () => (isCord ? openCordDialog(id) : openLinkDialog(id))],
+    item.route
+      ? ['Route automatically', 'Go back to the automatic path', () => setCableRoute(id, false)]
+      : ['Route by hand', 'Move its path with handles', () => { setCableRoute(id, true); selectCable(id); }],
+  ];
+  if (item.route && selectedCable !== id) entries.push(['Edit points', 'Show its handles', () => selectCable(id)]);
+  cableMenu = el('div', { class: 'menu cable-menu', role: 'menu', 'aria-label': 'Cable' },
+    el('div', { class: 'cable-menu-title' }, info.type,
+      el('span', { class: 'menu-detail' }, info.length ? `${info.length.text} \u00b7 ${info.manual ? 'manual' : 'automatic'} route` : 'Length unknown')),
+    el('div', { class: 'menu-sep' }),
+    ...entries.map(([label, detail, run]) => el('button', {
+      type: 'button',
+      class: 'menu-item',
+      role: 'menuitem',
+      onclick: () => { closeCableMenu(); run(); },
+      onkeydown: (ev) => {
+        const items = [...cableMenu.querySelectorAll('.menu-item')];
+        const at = items.indexOf(ev.currentTarget);
+        if (ev.key === 'ArrowDown') items[(at + 1) % items.length].focus();
+        else if (ev.key === 'ArrowUp') items[(at - 1 + items.length) % items.length].focus();
+        else return;
+        ev.preventDefault();
+      },
+    }, label, el('span', { class: 'menu-detail' }, detail))));
+  document.body.append(cableMenu);
+  const { offsetWidth: w, offsetHeight: h } = cableMenu;
+  cableMenu.style.left = `${Math.max(8, Math.min(e.clientX, window.innerWidth - w - 8))}px`;
+  cableMenu.style.top = `${Math.max(8, Math.min(e.clientY, window.innerHeight - h - 8))}px`;
+  cableMenu.querySelector('.menu-item')?.focus();
+}
+
 function selectCable(id) {
   if (selectedCable === id) return;
   selectedCable = id;
@@ -1689,6 +1741,7 @@ function drawCables() {
           const h = svgEl('circle', { class: 'route-handle', cx: p.x, cy: p.y, r: 6, tabindex: 0, 'aria-label': `Waypoint ${i + 1} of the cable route. Drag to move, Delete to remove.` });
           h.addEventListener('pointerdown', (e) => beginRouteDrag(e, id, i, false));
           h.addEventListener('dblclick', () => removeRoutePoint(id, i));
+          h.addEventListener('contextmenu', (e) => openCableMenu(e, id));
           h.addEventListener('keydown', (e) => {
             if (e.key === 'Delete' || e.key === 'Backspace') {
               e.preventDefault();
@@ -1718,6 +1771,7 @@ function drawCables() {
       const path = [a, ...route.points.map(waypoint).filter(Boolean), b];
       beginRouteDrag(e, id, nearestSegment(path, e.clientX - origin.left, e.clientY - origin.top), true);
     });
+    g.addEventListener('contextmenu', (e) => openCableMenu(e, id));
     g.addEventListener('click', () => {
       if (suppressCableClick) return;
       if (route) selectCable(id);
@@ -3915,6 +3969,11 @@ function wireEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (cableMenu) {
+      closeCableMenu();
+      e.preventDefault();
+      return;
+    }
     if (cancelDrag() || cancelOutletDrag() || cancelWire() || cancelRouteDrag()) {
       e.preventDefault();
     } else if (!document.querySelector('dialog[open]') && cancelLinking()) {
@@ -3928,6 +3987,7 @@ function wireEvents() {
     }
   });
   document.addEventListener('pointerdown', (e) => {
+    if (cableMenu && !e.target.closest?.('.cable-menu')) closeCableMenu();
     if (selectedCable && !routeDrag && !e.target.closest?.('.cable, .route-handle')) {
       selectedCable = null;
       drawCables();
@@ -3941,6 +4001,8 @@ function wireEvents() {
   document.addEventListener('contextmenu', (e) => {
     if (drag) e.preventDefault();
   });
+  window.addEventListener('blur', closeCableMenu);
+  document.addEventListener('scroll', closeCableMenu, true);
   // Cables follow their ports, which move when the canvas resizes (rack bays
   // scale with it) or once web fonts settle.
   new ResizeObserver(() => {
