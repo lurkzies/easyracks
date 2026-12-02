@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"encoding/json"
@@ -25,7 +25,7 @@ func (p *Presets) Get(id string) (Component, bool) {
 	return c, ok
 }
 
-func loadPresets(data []byte) (*Presets, error) {
+func LoadPresets(data []byte) (*Presets, error) {
 	var f File
 	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, err

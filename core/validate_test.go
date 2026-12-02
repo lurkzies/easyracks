@@ -1,12 +1,7 @@
-package main
+package core
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
-	"io/fs"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,9 +9,9 @@ import (
 
 func testPresets(t *testing.T) *Presets {
 	t.Helper()
-	p, err := loadPresets(presetsJSON)
+	p, err := LoadPresets(presetsJSON)
 	if err != nil {
-		t.Fatalf("loadPresets: %v", err)
+		t.Fatalf("LoadPresets: %v", err)
 	}
 	return p
 }
@@ -487,115 +482,6 @@ func TestSlug(t *testing.T) {
 			t.Errorf("slug(%q) = %q, want %q", in, got, want)
 		}
 	}
-}
-
-func TestHTTP(t *testing.T) {
-	web, err := fs.Sub(webFiles, "web")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(newMux(web, testPresets(t)))
-	defer srv.Close()
-
-	post := func(path, body string) *http.Response {
-		t.Helper()
-		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { resp.Body.Close() })
-		return resp
-	}
-	decode := func(r io.Reader, v any) {
-		t.Helper()
-		if err := json.NewDecoder(r).Decode(v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	validSession, _ := json.Marshal(session([]Component{server()}, rack("r1", "Rack A", Placement{ID: "p1", ComponentID: "c1", StartU: 1})))
-
-	t.Run("index", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<title>Rack Planner</title>") {
-			t.Errorf("GET / = %d %q", resp.StatusCode, body)
-		}
-		if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
-			t.Errorf("Cache-Control = %q, want no-cache", cc)
-		}
-	})
-
-	t.Run("meta", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/api/meta")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		var m metaResponse
-		decode(resp.Body, &m)
-		if len(m.Presets) != 4 || len(m.Categories) != len(categories) || m.Limits["maxRacks"] != MaxRacks || m.Version != FormatVersion {
-			t.Errorf("meta = %+v", m)
-		}
-	})
-
-	t.Run("validate bad JSON", func(t *testing.T) {
-		var v validateResponse
-		decode(post("/api/validate", "{not json").Body, &v)
-		if v.OK || !hasErr(v.Errors, "not valid JSON") {
-			t.Errorf("got %+v", v)
-		}
-	})
-
-	t.Run("validate wrong field type", func(t *testing.T) {
-		var v validateResponse
-		decode(post("/api/validate", `{"type":"rack","version":"1"}`).Body, &v)
-		if v.OK || !hasErr(v.Errors, "version should be of type int") {
-			t.Errorf("got %+v", v)
-		}
-	})
-
-	t.Run("validate good file", func(t *testing.T) {
-		var v validateResponse
-		decode(post("/api/validate", string(validSession)).Body, &v)
-		if !v.OK || v.Type != TypeSession || v.Normalized == nil || len(v.Normalized.Racks) != 1 {
-			t.Errorf("got %+v", v)
-		}
-	})
-
-	t.Run("validate upgrades a version 1 session", func(t *testing.T) {
-		var v validateResponse
-		decode(post("/api/validate", `{"type":"session","version":1,"components":[],
-			"rack":{"id":"r1","name":"Old","heightU":10,"placements":[]}}`).Body, &v)
-		if !v.OK || v.Normalized.Version != FormatVersion || len(v.Normalized.Racks) != 1 || v.Normalized.Rack != nil {
-			t.Errorf("got %+v", v)
-		}
-	})
-
-	t.Run("export rack", func(t *testing.T) {
-		resp := post("/api/export?scope=rack&rack=r1", string(validSession))
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("status %d", resp.StatusCode)
-		}
-		if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, `filename="rack-planner-rack-rack-a-`) {
-			t.Errorf("Content-Disposition = %q", cd)
-		}
-		var f File
-		decode(resp.Body, &f)
-		if f.Type != TypeRack || f.Rack == nil || ids(f.Components) != "c1" {
-			t.Errorf("got %+v", f)
-		}
-	})
-
-	t.Run("export rack without an id", func(t *testing.T) {
-		resp := post("/api/export?scope=rack", string(validSession))
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("status %d, want 400", resp.StatusCode)
-		}
-	})
 }
 
 func TestRoutesAndSettings(t *testing.T) {
