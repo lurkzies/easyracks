@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"strings"
 
 	"rackplanner/core"
 	"rackplanner/internal/server"
@@ -16,8 +17,18 @@ import (
 // version is set at build time: -ldflags "-X main.version=1.2.3".
 var version = "dev"
 
+// defaultAddr is where to listen unless -addr says otherwise: RACKPLANNER_ADDR
+// if set (a container sets it to listen on every interface), else this
+// computer only.
+func defaultAddr(getenv func(string) string) string {
+	if a := strings.TrimSpace(getenv("RACKPLANNER_ADDR")); a != "" {
+		return a
+	}
+	return "localhost:8080"
+}
+
 func main() {
-	addr := flag.String("addr", "localhost:8080", "address to listen on")
+	addr := flag.String("addr", defaultAddr(os.Getenv), "address to listen on (default $RACKPLANNER_ADDR, or localhost:8080)")
 	dev := flag.Bool("dev", false, "serve web/ from disk so frontend edits show up without a rebuild")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()

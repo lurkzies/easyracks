@@ -44,3 +44,7 @@ GEMINI.md
 .aider*
 .continue/
 .github/copilot-instructions.md
+
+# Build output
+/bin/
+/dist/
