@@ -1,0 +1,42 @@
+{
+  "name": "Reference rack: 208 V single-phase, two 30 A A/B PDUs, PF 0.95",
+  "assumptions": [
+    "The spec's 8.28 A normal load on PDU A only reproduces if the servers, the PoE switch and the storage are dual-corded A/B and only the firewall is single-corded on A.",
+    "'Failover on PDU A' = PDU A is the survivor (B failed): A carries everything. The opposite case (A failed) is 14.03 A on B.",
+    "PoE efficiency is 0.93 in this fixture (the default is 0.92)."
+  ],
+  "settings": { "voltageV": 208, "phase": "single", "pf": 0.95, "poeEta": 0.93 },
+  "pdus": [
+    { "id": "pduA", "feed": "A", "ratingA": 30 },
+    { "id": "pduB", "feed": "B", "ratingA": 30 }
+  ],
+  "devices": [
+    { "id": "srv1", "cls": "server", "enteredW": 750, "enteredType": "nameplate", "psuMode": "1+1", "cords": ["pduA", "pduB"],
+      "expect": { "wMax": 750, "wTyp": 502.5, "confidence": "derated" } },
+    { "id": "srv2", "cls": "server", "enteredW": 750, "enteredType": "nameplate", "psuMode": "1+1", "cords": ["pduA", "pduB"],
+      "expect": { "wMax": 750, "wTyp": 502.5, "confidence": "derated" } },
+    { "id": "poe", "cls": "poe-switch", "enteredType": "datasheet-max", "psuMode": "1+1", "cords": ["pduA", "pduB"],
+      "poe": { "budgetW": 437, "baseMaxW": 128, "baseTypW": 116, "expectedPdW": 288 },
+      "expect": { "wMax": 597.9, "wTyp": 425.7, "confidence": "datasheet" } },
+    { "id": "fw", "cls": "firewall", "enteredW": 250, "enteredType": "nameplate", "psuMode": "single", "cords": ["pduA"],
+      "expect": { "wMax": 250, "wTyp": 125, "confidence": "derated" } },
+    { "id": "stor", "cls": "storage", "enteredW": 674, "enteredType": "datasheet-max", "typicalW": 501, "typicalSource": "datasheet",
+      "psuMode": "1+1", "cords": ["pduA", "pduB"],
+      "expect": { "wMax": 674, "wTyp": 501, "confidence": "datasheet" } },
+    { "id": "pp1", "cls": "passive", "enteredW": 0, "enteredType": "nameplate", "cords": [], "expect": { "wMax": 0, "wTyp": 0, "confidence": "n/a" } },
+    { "id": "pp2", "cls": "passive", "enteredW": 0, "enteredType": "nameplate", "cords": [], "expect": { "wMax": 0, "wTyp": 0, "confidence": "n/a" } },
+    { "id": "cm", "cls": "passive", "enteredW": 0, "enteredType": "nameplate", "cords": [], "expect": { "wMax": 0, "wTyp": 0, "confidence": "n/a" } }
+  ],
+  "expect": {
+    "tolerance": { "watts": 1, "amps": 0.1 },
+    "totals": { "wMax": 3021.9, "wTyp": 2056.7, "aMax": 15.29, "aTyp": 10.41 },
+    "at120V": { "aMax": 26.5 },
+    "threePhase208": { "aMaxLine": 8.83 },
+    "normal": { "pduA": { "aMax": 8.28, "pctOfRating": 27.6 }, "pduB": { "aMax": 7.01, "pctOfRating": 23.4 } },
+    "failover": {
+      "bFails": { "pduA": { "aMax": 15.29, "pctOfRating": 51 } },
+      "aFails": { "pduB": { "aMax": 14.03, "pctOfRating": 46.8 } }
+    },
+    "status": { "pduA": "green" }
+  }
+}
