@@ -695,9 +695,10 @@ button.outlet.lifted { outline: 2px solid #93c5fd; outline-offset: 1px; transfor
 .cables:has(.hot) .cable:not(.hot) { opacity: 0.2; }
 .cable.moving { visibility: hidden; }
 /* Cables can be hovered for their details (the layer itself stays click-through). */
-.cable-casing, .cable-wire { pointer-events: stroke; }
-body.dragging .cable-casing, body.dragging .cable-wire { pointer-events: none; }
-.cable-wire, .cable-casing { cursor: pointer; }
+.cable-casing, .cable-wire, .cable-hit { pointer-events: stroke; }
+.cable-hit { stroke: transparent; stroke-width: 10px; }
+body.dragging .cable-casing, body.dragging .cable-wire, body.dragging .cable-hit { pointer-events: none; }
+.cable-wire, .cable-casing, .cable-hit { cursor: pointer; }
 .cable.selected .cable-wire { stroke-dasharray: 7 4; }
 .route-handle {
   fill: #fff;

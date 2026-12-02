@@ -538,6 +538,7 @@ function hoverLink(id) {
     onpointerleave: () => { highlightLink(id, false); hideCableTip(); },
     onfocus: (e) => { highlightLink(id, true); showCableTip(id, e); },
     onblur: () => { highlightLink(id, false); hideCableTip(); },
+    oncontextmenu: (e) => openCableMenu(e, id),
   };
 }
 
@@ -1759,6 +1760,7 @@ function drawCables() {
     const g = svgEl('g', { class: `cable ${kind}`, 'data-link-id': id, style: `--cable: ${color}` },
       svgEl('path', { class: 'cable-casing', d }),
       svgEl('path', { class: 'cable-wire', d }),
+      svgEl('path', { class: 'cable-hit', d }), // a wider, invisible target, so the cable is easy to hit
     );
     if (route && id === selectedCable) g.classList.add('selected');
     g.addEventListener('pointerenter', (e) => { if (!routeDrag) { highlightLink(id, true); showCableTip(id, e); } });
