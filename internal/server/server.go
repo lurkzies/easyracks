@@ -17,20 +17,78 @@ import (
 
 const maxBodyBytes = 5 << 20
 
+// Editions say which product a server is part of. The frontend can use the
+// edition from GET /api/meta to switch on features that only some have.
+const (
+	EditionSelfHost = "selfhost"
+	EditionHosted   = "hosted"
+	EditionDesktop  = "desktop"
+)
+
 // Options configures a server.
 type Options struct {
-	WebFS   fs.FS         // the frontend, with index.html at its root
-	Presets *core.Presets // the built-in components
+	WebFS    fs.FS         // the frontend, with index.html at its root
+	Presets  *core.Presets // the built-in components
+	Edition  string        // one of the Edition constants; empty means self-host
+	Hardened bool          // add security headers, for a server facing the internet
 }
 
 // New returns the handler serving the frontend and the API.
 func New(o Options) http.Handler {
+	if o.Edition == "" {
+		o.Edition = EditionSelfHost
+	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", noCache(http.FileServerFS(o.WebFS)))
-	mux.HandleFunc("GET /api/meta", handleMeta(o.Presets))
+	mux.HandleFunc("GET /healthz", handleHealth)
+	mux.HandleFunc("GET /api/meta", handleMeta(o.Presets, o.Edition))
 	mux.HandleFunc("POST /api/validate", handleValidate(o.Presets))
 	mux.HandleFunc("POST /api/export", handleExport(o.Presets))
+	if o.Hardened {
+		return securityHeaders(mux)
+	}
 	return mux
+}
+
+// securityHeaders adds the headers a public server should send. The frontend
+// has no inline scripts, so scripts, fetches and images are limited to the
+// site itself; inline styles stay allowed because the app sets some on elements.
+func securityHeaders(h http.Handler) http.Handler {
+	const csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+		"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hdr := w.Header()
+		hdr.Set("Content-Security-Policy", csp)
+		hdr.Set("X-Content-Type-Options", "nosniff")
+		hdr.Set("Referrer-Policy", "no-referrer")
+		h.ServeHTTP(w, r)
+	})
+}
+
+// NewHTTPServer returns an http.Server for addr with timeouts, so slow or
+// stalled clients can't hold connections open forever. A hardened server is
+// stricter.
+func NewHTTPServer(addr string, h http.Handler, hardened bool) *http.Server {
+	s := &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	if hardened {
+		s.ReadHeaderTimeout = 5 * time.Second
+		s.ReadTimeout = 30 * time.Second
+		s.WriteTimeout = 30 * time.Second
+		s.IdleTimeout = 60 * time.Second
+	}
+	return s
+}
+
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // noCache makes browsers revalidate the frontend on every load, so a new build
@@ -42,8 +100,14 @@ func noCache(h http.Handler) http.Handler {
 	})
 }
 
-func handleMeta(presets *core.Presets) http.HandlerFunc {
-	meta := core.NewMeta(presets)
+// metaResponse is core.Meta plus the edition, flattened into one object.
+type metaResponse struct {
+	core.Meta
+	Edition string `json:"edition"`
+}
+
+func handleMeta(presets *core.Presets, edition string) http.HandlerFunc {
+	meta := metaResponse{Meta: core.NewMeta(presets), Edition: edition}
 	return func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, meta)
 	}

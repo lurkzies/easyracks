@@ -131,3 +131,101 @@ func TestHTTP(t *testing.T) {
 		}
 	})
 }
+
+func newTestServer(t *testing.T, o Options) *httptest.Server {
+	t.Helper()
+	presets, err := core.EmbeddedPresets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.WebFS, o.Presets = web.Files, presets
+	srv := httptest.NewServer(New(o))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestEdition(t *testing.T) {
+	for _, tt := range []struct{ set, want string }{
+		{"", "selfhost"}, {"selfhost", "selfhost"}, {"hosted", "hosted"}, {"desktop", "desktop"},
+	} {
+		t.Run(tt.want, func(t *testing.T) {
+			srv := newTestServer(t, Options{Edition: tt.set})
+			resp, err := http.Get(srv.URL + "/api/meta")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var m struct {
+				Edition string `json:"edition"`
+				Version int    `json:"version"`
+				Presets []any  `json:"presets"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+				t.Fatal(err)
+			}
+			if m.Edition != tt.want || m.Version != core.FormatVersion || len(m.Presets) != 4 {
+				t.Errorf("meta = %+v, want edition %q and the usual meta fields beside it", m, tt.want)
+			}
+		})
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	srv := newTestServer(t, Options{Edition: "hosted"})
+	resp, err := http.Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"ok"`) {
+		t.Errorf("GET /healthz = %d %q", resp.StatusCode, body)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", cc)
+	}
+}
+
+func TestHardenedHeaders(t *testing.T) {
+	headers := func(o Options, path string) http.Header {
+		srv := newTestServer(t, o)
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.Header
+	}
+	for _, path := range []string{"/", "/api/meta", "/healthz"} {
+		h := headers(Options{Hardened: true}, path)
+		if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("%s: missing nosniff or referrer policy: %v", path, h)
+		}
+		csp := h.Get("Content-Security-Policy")
+		for _, want := range []string{"default-src 'self'", "frame-ancestors 'none'", "base-uri 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Errorf("%s: CSP %q lacks %q", path, csp, want)
+			}
+		}
+		if strings.Contains(csp, "script-src") {
+			t.Errorf("%s: scripts should fall back to default-src 'self' (no inline scripts): %q", path, csp)
+		}
+	}
+	for _, name := range []string{"X-Content-Type-Options", "Content-Security-Policy", "Referrer-Policy"} {
+		if v := headers(Options{}, "/").Get(name); v != "" {
+			t.Errorf("without Hardened, %s = %q, want none", name, v)
+		}
+	}
+}
+
+func TestNewHTTPServerTimeouts(t *testing.T) {
+	for _, hardened := range []bool{false, true} {
+		s := NewHTTPServer(":0", http.NewServeMux(), hardened)
+		if s.ReadHeaderTimeout <= 0 || s.ReadTimeout <= 0 || s.WriteTimeout <= 0 || s.IdleTimeout <= 0 {
+			t.Errorf("hardened=%v: timeouts must all be set: %+v", hardened, s)
+		}
+	}
+	if NewHTTPServer(":0", nil, true).ReadTimeout > NewHTTPServer(":0", nil, false).ReadTimeout {
+		t.Error("the hardened server should not be more patient than the default")
+	}
+}

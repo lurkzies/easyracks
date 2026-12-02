@@ -5,7 +5,6 @@ import (
 	"flag"
 	"io/fs"
 	"log"
-	"net/http"
 	"os"
 
 	"rackplanner/core"
@@ -27,6 +26,7 @@ func main() {
 		files = os.DirFS("web")
 	}
 
+	h := server.New(server.Options{WebFS: files, Presets: presets, Edition: server.EditionSelfHost})
 	log.Printf("Rack Planner running at http://%s", *addr)
-	log.Fatal(http.ListenAndServe(*addr, server.New(server.Options{WebFS: files, Presets: presets})))
+	log.Fatal(server.NewHTTPServer(*addr, h, false).ListenAndServe())
 }

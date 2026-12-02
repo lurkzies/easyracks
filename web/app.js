@@ -13,7 +13,7 @@ const MAX_SLACK_MM = 5000; // as in the Go limits
 const MAX_RACK_GAP_MM = 50000
 
 const app = {
-  meta: { version: FORMAT_VERSION, limits: {}, categories: [], presets: [] }, // from GET /api/meta
+  meta: { version: FORMAT_VERSION, edition: '', limits: {}, categories: [], presets: [] }, // from GET /api/meta
   metaLoaded: false,
   state: emptyState(),
   // How racks are drawn ('front' or 'rear') and which cables show in the rear view.
