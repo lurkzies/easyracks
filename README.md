@@ -30,29 +30,76 @@ This is a prototype: working state is kept in the browser, and a Go backend serv
 
 Go 1.27 or newer (see `go.mod`). There are no other dependencies: no Node, npm or frontend build step.
 
-## Running
+## Editions
+
+One codebase, three ways to run it. They share the same core and frontend; only the entry point and defaults differ. Plans are always kept in the browser (localStorage) and moved around with Import/Export, so no edition stores anything on the server.
+
+| | Standalone | Self-hosted | Hosted |
+|---|---|---|---|
+| For | one person, on their own computer | a team or a home lab, on their own server | the public site on a domain |
+| Binary | `rack-planner-desktop` (`.exe` on Windows) | `rack-planner` | `rack-planner-hosted` |
+| Listens on | `127.0.0.1:47821` | `localhost:8080` | `:$PORT`, default `:8080` |
+| Extras | opens your browser; a second launch just reopens the running copy | `-dev` for frontend work | security headers (CSP, nosniff, no-referrer), stricter timeouts, graceful shutdown on SIGTERM |
+
+`GET /healthz` answers `{"status":"ok"}` in every edition, and `GET /api/meta` reports which `edition` is serving.
+
+### Standalone (Windows and Linux)
+
+Download the build for your system from `dist/` (or build it, below) and run it:
 
 ```sh
-go run .
+./rack-planner-desktop-linux-amd64          # Linux
+rack-planner-desktop-windows-amd64.exe      # Windows
 ```
 
-Then open http://localhost:8080.
+It opens http://127.0.0.1:47821 in your default browser. Leave the window open while you work; Ctrl+C quits. Your plan stays in the browser, so it's still there next time. The port is fixed on purpose: a browser keeps your plan per address, so a different port each launch would lose it. If something else uses the port, pick another with `-addr`, but keep using that same address. Flags: `-addr`, `-no-browser`, `-version`.
+
+### Self-hosted
+
+```sh
+go run ./cmd/selfhost                       # then open http://localhost:8080
+```
 
 | Flag | Default | Description |
 |---|---|---|
-| `-addr` | `localhost:8080` | Address to listen on |
+| `-addr` | `$RACKPLANNER_ADDR`, else `localhost:8080` | Address to listen on. Use `:8080` to serve other computers. |
 | `-dev` | off | Serve `web/` from disk, so frontend edits show up on reload without restarting |
+| `-version` | | Print the version and exit |
 
-To build a single binary with the frontend embedded:
+With Docker (no volume is needed, since the server holds no data):
 
 ```sh
-go build
+docker compose -f deploy/selfhost/compose.yml up -d --build    # http://localhost:8080
 ```
+
+It speaks plain HTTP; put it behind your own reverse proxy for HTTPS.
+
+### Hosted
+
+```sh
+PORT=8080 go run ./cmd/hosted
+docker build -f deploy/Dockerfile --build-arg EDITION=hosted -t rack-planner-hosted .
+```
+
+Configuration is by environment: `PORT` (or `RACKPLANNER_ADDR` for a full address). Point your platform's health check at `/healthz`, and terminate TLS in front of it.
+
+### Building
+
+Go 1.27 or newer (see `go.mod`). There are no other dependencies: no Node, npm or frontend build step, and no cgo.
+
+```sh
+make build        # this machine's binaries in bin/
+make dist         # every product for Linux (amd64, arm64) and Windows (amd64) in dist/, with SHA256SUMS
+make test         # go vet, go test, and the geometry tests if Node is installed
+```
+
+`make dist VERSION=1.2.3` stamps the version (shown by `-version`). `make docker-selfhost` and `make docker-hosted` build the images (`DOCKER=podman` to use Podman).
 
 ## Tests
 
 ```sh
 go test ./...
+node --test web/      # optional: the cable-geometry tests, the only JavaScript tests
 ```
 
 ## Built-in presets
@@ -138,17 +185,24 @@ What importing does:
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/meta` | Format version, limits, categories and presets |
+| `GET /healthz` | `{"status":"ok"}`, for load balancers and health checks |
+| `GET /api/meta` | Edition, format version, limits, categories and presets |
 | `POST /api/validate` | Checks any file; returns `{ ok, type, errors, normalized }` |
 | `POST /api/export?scope=components\|rack\|session` | Takes the current session and returns the requested file as a download. For a rack, add `&rack=<id>`. |
 
 ## Project layout
 
 ```
-main.go                  server, embedded files, API handlers
-model.go                 data types, categories, limits
-validate.go              validation, normalization, export building
-validate_test.go         tests
-presets/components.json  built-in presets (embedded in the binary)
-web/                     frontend: index.html, style.css, app.js
+core/                    the data model, validation and export building, and the built-in presets
+  model.go                 data types, categories, limits
+  validate.go              validation, normalization, export building
+  meta.go                  what /api/meta reports, and export file names
+  presets/components.json  built-in presets (embedded in the binary)
+internal/server/         the HTTP side: the API, security headers, timeouts, graceful shutdown
+web/                     the frontend (embedded in the binary): index.html, style.css, app.js, geometry.js
+cmd/selfhost/            self-hosted server        -> rack-planner
+cmd/hosted/              hosted server             -> rack-planner-hosted
+cmd/desktop/             standalone application    -> rack-planner-desktop
+deploy/                  Dockerfile and the self-hosting compose file
+Makefile                 build, dist, test and image targets
 ```
