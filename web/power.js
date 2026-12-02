@@ -15,6 +15,9 @@ const Power = (() => {
     pf: 0.95,
     poeEta: 0.92, // PoE supply efficiency (0.90 to 0.93)
     poeUnknownFraction: 0.5, // expected PoE load as a share of the budget, when not given
+    usableFraction: 0.8, // continuous-load limit: usable capacity as a share of a rating
+    normalFeedGuideline: 0.4, // with A/B feeds, normal load per feed should stay under this share of the rating
+    defaultPduRatingA: 30, // for a PDU with no rating of its own
     factors: {
       server: { kNp: 0.67, kMax: 0.75, source: 'Typical server draw as a share of PSU nameplate / datasheet max (editable).' },
       switch: { kNp: 0.4, kMax: 0.65, source: 'Non-PoE switch and router (editable).' },
@@ -131,7 +134,158 @@ const Power = (() => {
     return { wMax, wTyp, confidence, source, assumptions };
   }
 
-  return { DEFAULT_SETTINGS, defaultClass, deviceWatts };
+  // ---- Amps ----
+
+  // amps converts watts to current: single-phase I = W / (V x PF); balanced
+  // three-phase I(line) = W / (sqrt(3) x V(LL) x PF). Without a voltage or power
+  // factor there is nothing to divide by, so the answer is 0.
+  function amps(watts, { voltageV, phase = 'single', pf }) {
+    if (!(voltageV > 0) || !(pf > 0) || !(watts > 0)) return 0;
+    const threePhase = typeof phase === 'string' && phase.startsWith('three');
+    return watts / ((threePhase ? Math.sqrt(3) : 1) * voltageV * pf);
+  }
+
+  // deltaLegAmps is the line current of a 208 V delta bank loaded between two
+  // pairs of legs: I_A = sqrt(I_AB^2 + I_CA^2 + I_AB x I_CA).
+  const deltaLegAmps = (iAB, iCA) => Math.sqrt(iAB * iAB + iCA * iCA + iAB * iCA);
+
+  // ---- Cords and failover ----
+
+  // cordShares splits a device's load over its cords: the cords that are still
+  // live share it equally, the lost ones (by index) carry nothing. If none
+  // survive, every share is 0 (the device has lost power).
+  function cordShares(count, lost = []) {
+    const live = [];
+    for (let i = 0; i < count; i++) if (!lost.includes(i)) live.push(i);
+    return Array.from({ length: count }, (_, i) => (live.includes(i) ? 1 / live.length : 0));
+  }
+
+  // statusOf judges a PDU on its failover load against its usable capacity.
+  // Green: even the worst case fits. Amber: the typical load fits but the
+  // worst case does not. Red: even the typical load does not fit.
+  function statusOf({ failoverMaxA, failoverTypA, usableA }) {
+    if (failoverTypA > usableA) return 'red';
+    if (failoverMaxA > usableA) return 'amber';
+    return 'green';
+  }
+
+  const pct = (a, rating) => (rating > 0 ? (a / rating) * 100 : null);
+
+  // analyzeRack works out the load on every PDU, normally and when each feed
+  // fails, from plain objects:
+  //   input.devices = [{ id, name?, cls, ...deviceWatts inputs, pf?, cords: [pduId, ...] }]
+  //   input.pdus    = [{ id, feed: 'A' | 'B' | null, ratingA?, voltageV?, phase?, usableFraction? }]
+  // Each device's load is shared equally by its cords that are still live. When
+  // a feed fails its PDUs carry nothing and the survivors pick up the shares.
+  function analyzeRack(input, settings = DEFAULT_SETTINGS) {
+    const s = { ...DEFAULT_SETTINGS, ...settings };
+    const devices = Array.isArray(input?.devices) ? input.devices : [];
+    const pdus = Array.isArray(input?.pdus) ? input.pdus : [];
+    const pduById = new Map(pdus.map((p) => [p.id, p]));
+    const warnings = [];
+    const label = (d) => d.name ?? d.id;
+
+    const electrical = (p) => ({ voltageV: p?.voltageV ?? s.voltageV, phase: p?.phase ?? s.phase });
+    const rows = devices.map((d) => {
+      const w = deviceWatts(d, s);
+      const pf = d.pf > 0 ? d.pf : s.pf;
+      return { d, w, pf, pduIds: (Array.isArray(d.cords) ? d.cords : []).filter((id) => pduById.has(id)) };
+    });
+
+    const totals = { wMax: 0, wTyp: 0, aMax: 0, aTyp: 0, legacyW: 0 };
+    const unassigned = { count: 0, wMax: 0, wTyp: 0 };
+    for (const { d, w, pf, pduIds } of rows) {
+      totals.wMax += w.wMax;
+      totals.wTyp += w.wTyp;
+      totals.aMax += amps(w.wMax, { ...electrical(), pf });
+      totals.aTyp += amps(w.wTyp, { ...electrical(), pf });
+      if (isWatts(d.enteredW)) totals.legacyW += d.enteredW;
+      if (d.cls !== 'passive' && pduIds.length === 0) {
+        unassigned.count++;
+        unassigned.wMax += w.wMax;
+        unassigned.wTyp += w.wTyp;
+        warnings.push(`${label(d)} is not plugged into any PDU in this rack`);
+      }
+    }
+
+    // One load table per scenario: nothing failed (null), or one feed failed.
+    const feeds = [...new Set(pdus.map((p) => p.feed).filter(Boolean))];
+    const scenarios = [null, ...feeds];
+    const loads = new Map(); // scenario -> Map(pduId -> { wMax, wTyp, aMax, aTyp })
+    const lostWarned = new Set();
+    for (const failed of scenarios) {
+      const table = new Map(pdus.map((p) => [p.id, { wMax: 0, wTyp: 0, aMax: 0, aTyp: 0 }]));
+      for (const { d, w, pf, pduIds } of rows) {
+        if (pduIds.length === 0) continue;
+        const lost = pduIds.map((id, i) => (failed && pduById.get(id).feed === failed ? i : -1)).filter((i) => i >= 0);
+        if (lost.length === pduIds.length) {
+          const key = `${d.id}|${failed}`;
+          if (!lostWarned.has(key)) {
+            lostWarned.add(key);
+            warnings.push(`${label(d)} loses power if feed ${failed} fails`);
+          }
+          continue;
+        }
+        cordShares(pduIds.length, lost).forEach((share, i) => {
+          if (share === 0) return;
+          const cell = table.get(pduIds[i]);
+          const e = electrical(pduById.get(pduIds[i]));
+          cell.wMax += w.wMax * share;
+          cell.wTyp += w.wTyp * share;
+          cell.aMax += amps(w.wMax * share, { ...e, pf });
+          cell.aTyp += amps(w.wTyp * share, { ...e, pf });
+        });
+      }
+      loads.set(failed, table);
+    }
+
+    const redundant = feeds.length >= 2;
+    const report = pdus.map((p) => {
+      const ratingA = p.ratingA > 0 ? p.ratingA : p.ratingA === undefined ? s.defaultPduRatingA : 0;
+      const usableA = ratingA * (p.usableFraction > 0 ? p.usableFraction : s.usableFraction);
+      const view = (cell) => ({ ...cell, pctOfRating: pct(cell.aMax, ratingA), pctTypOfRating: pct(cell.aTyp, ratingA) });
+      const normal = view(loads.get(null).get(p.id));
+      const byFailedFeed = {};
+      let worst = { scenario: null, cell: loads.get(null).get(p.id) };
+      let typA = normal.aTyp;
+      for (const f of feeds) {
+        if (f === p.feed) continue; // this PDU is the one that failed
+        const cell = loads.get(f).get(p.id);
+        byFailedFeed[f] = view(cell);
+        typA = Math.max(typA, cell.aTyp);
+        if (cell.aMax > worst.cell.aMax) worst = { scenario: f, cell };
+      }
+      const failover = { ...view(worst.cell), scenario: worst.scenario, aTyp: typA, pctTypOfRating: pct(typA, ratingA) };
+      return {
+        id: p.id,
+        feed: p.feed ?? null,
+        ratingA,
+        usableA,
+        normal,
+        failover,
+        byFailedFeed,
+        status: statusOf({ failoverMaxA: failover.aMax, failoverTypA: failover.aTyp, usableA }),
+        normalGuidelineExceeded: redundant && p.feed != null && normal.aMax > ratingA * s.normalFeedGuideline,
+      };
+    });
+
+    let worst = null;
+    for (const p of report) {
+      if (!worst || p.failover.aMax > worst.aMax) {
+        worst = { pduId: p.id, scenario: p.failover.scenario, aMax: p.failover.aMax, pctOfRating: p.failover.pctOfRating };
+      }
+    }
+    return {
+      totals,
+      devices: rows.map(({ d, w }) => ({ id: d.id, ...w })),
+      pdus: report,
+      worst,
+      unassigned,
+      warnings,
+    };
+  }
+
+  return { DEFAULT_SETTINGS, defaultClass, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
 })();
 
 if (typeof module !== 'undefined') module.exports = Power;

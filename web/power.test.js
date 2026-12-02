@@ -132,3 +132,200 @@ test('legacy components (only a wattage) keep their old figure as W_max', () => 
   const r = P.deviceWatts({ cls: P.defaultClass('server'), enteredW: 800 }, settings);
   assert.equal(r.wMax, 800);
 });
+
+// ---- Step 2: amps, cord allocation, failover and status ----
+
+const rackInput = (over = {}) => ({
+  devices: JSON.parse(JSON.stringify(fixture.devices)),
+  pdus: JSON.parse(JSON.stringify(fixture.pdus)),
+  ...over,
+});
+const analyze = (input = rackInput(), over = {}) => P.analyzeRack(input, { ...settings, ...over });
+const A = fixture.expect.tolerance.amps;
+const pdu = (report, id) => report.pdus.find((p) => p.id === id);
+
+test('amps: single-phase and balanced three-phase', () => {
+  near(P.amps(3021.9, { voltageV: 208, phase: 'single', pf: 0.95 }), 15.29, 0.01);
+  near(P.amps(3021.9, { voltageV: 120, phase: 'single', pf: 0.95 }), 26.51, 0.01);
+  near(P.amps(3021.9, { voltageV: 208, phase: 'three-wye', pf: 0.95 }), 8.83, 0.01);
+  near(P.amps(3021.9, { voltageV: 208, phase: 'three', pf: 0.95 }), 8.83, 0.01);
+  assert.equal(P.amps(0, { voltageV: 208, phase: 'single', pf: 0.95 }), 0);
+  assert.equal(P.amps(100, { voltageV: 0, phase: 'single', pf: 0.95 }), 0, 'no voltage is not a division by zero');
+  assert.equal(P.amps(100, { voltageV: 208, phase: 'single', pf: 0 }), 0, 'no power factor is not a division by zero');
+});
+
+test('amps: the delta bank formula', () => {
+  // Balanced legs: the line current is sqrt(3) times a leg.
+  near(P.deltaLegAmps(10, 10), 10 * Math.sqrt(3), 1e-9);
+  // One loaded leg: the line current is just that leg.
+  near(P.deltaLegAmps(12, 0), 12, 1e-9);
+  near(P.deltaLegAmps(0, 7), 7, 1e-9);
+  near(P.deltaLegAmps(6, 8), Math.sqrt(36 + 64 + 48), 1e-9);
+});
+
+test('cord shares: the surviving cords split the load equally', () => {
+  assert.deepEqual(P.cordShares(2, []), [0.5, 0.5]);
+  assert.deepEqual(P.cordShares(2, [1]), [1, 0]);
+  assert.deepEqual(P.cordShares(1, []), [1]);
+  near(P.cordShares(3, []).reduce((a, b) => a + b, 0), 1, 1e-12);
+  assert.deepEqual(P.cordShares(2, [0, 1]), [0, 0], 'nothing survives');
+  assert.deepEqual(P.cordShares(0, []), []);
+});
+
+test('rack totals in W and A match the reference fixture', () => {
+  const r = analyze();
+  const t = fixture.expect.totals;
+  near(r.totals.wMax, t.wMax, W);
+  near(r.totals.wTyp, t.wTyp, W);
+  near(r.totals.aMax, t.aMax, A);
+  near(r.totals.aTyp, t.aTyp, A);
+  assert.equal(r.devices.length, fixture.devices.length);
+});
+
+test('the same rack at 120 V and on balanced 208 V three-phase', () => {
+  near(analyze(rackInput(), { voltageV: 120 }).totals.aMax, fixture.expect.at120V.aMax, A);
+  near(analyze(rackInput(), { phase: 'three-wye' }).totals.aMax, fixture.expect.threePhase208.aMaxLine, A);
+});
+
+test('normal load: dual-corded devices split between the feeds, the single-corded one sits on A', () => {
+  const r = analyze();
+  for (const id of ['pduA', 'pduB']) {
+    const n = fixture.expect.normal[id];
+    near(pdu(r, id).normal.aMax, n.aMax, A, id);
+    near(pdu(r, id).normal.pctOfRating, n.pctOfRating, 0.2, id);
+  }
+});
+
+test('failover: the survivor carries every cord, plus its own single-corded load', () => {
+  const r = analyze();
+  const bFails = fixture.expect.failover.bFails.pduA;
+  near(pdu(r, 'pduA').byFailedFeed.B.aMax, bFails.aMax, A);
+  near(pdu(r, 'pduA').byFailedFeed.B.pctOfRating, bFails.pctOfRating, 0.2);
+  const aFails = fixture.expect.failover.aFails.pduB;
+  near(pdu(r, 'pduB').byFailedFeed.A.aMax, aFails.aMax, A);
+  near(pdu(r, 'pduB').byFailedFeed.A.pctOfRating, aFails.pctOfRating, 0.2);
+  assert.equal(pdu(r, 'pduA').byFailedFeed.A, undefined, 'a PDU on the failed feed carries nothing to report');
+});
+
+test('the worst failover is reported per PDU and for the rack', () => {
+  const r = analyze();
+  near(pdu(r, 'pduA').failover.aMax, 15.29, A);
+  assert.equal(pdu(r, 'pduA').failover.scenario, 'B');
+  near(pdu(r, 'pduB').failover.aMax, 14.03, A);
+  assert.equal(pdu(r, 'pduB').failover.scenario, 'A');
+  assert.equal(r.worst.pduId, 'pduA');
+  near(r.worst.aMax, 15.29, A);
+});
+
+test('usable capacity is 80% of the rating; status is judged on the failover load', () => {
+  const r = analyze();
+  near(pdu(r, 'pduA').usableA, 24, 1e-9);
+  assert.equal(pdu(r, 'pduA').status, fixture.expect.status.pduA);
+  // At 120 V the same rack: W_max 26.5 A is over 24 A, W_typ 18.0 A is under it.
+  const amber = analyze(rackInput(), { voltageV: 120 });
+  assert.equal(pdu(amber, 'pduA').status, 'amber');
+  near(pdu(amber, 'pduA').failover.pctOfRating, 88.4, 0.2);
+  // Smaller PDUs push typical over the limit too.
+  const red = analyze(rackInput({ pdus: [{ id: 'pduA', feed: 'A', ratingA: 20 }, { id: 'pduB', feed: 'B', ratingA: 20 }] }), { voltageV: 120 });
+  assert.equal(pdu(red, 'pduA').status, 'red');
+});
+
+test('statusOf: the three states and their boundaries', () => {
+  assert.equal(P.statusOf({ failoverMaxA: 24, failoverTypA: 10, usableA: 24 }), 'green', 'exactly at the limit is fine');
+  assert.equal(P.statusOf({ failoverMaxA: 24.01, failoverTypA: 10, usableA: 24 }), 'amber');
+  assert.equal(P.statusOf({ failoverMaxA: 30, failoverTypA: 24, usableA: 24 }), 'amber', 'typical exactly at the limit is still amber');
+  assert.equal(P.statusOf({ failoverMaxA: 30, failoverTypA: 24.01, usableA: 24 }), 'red');
+});
+
+test('an explicit 100%-rated override moves the usable limit; the default does not', () => {
+  const r = analyze(rackInput({ pdus: [
+    { id: 'pduA', feed: 'A', ratingA: 16, usableFraction: 1 },
+    { id: 'pduB', feed: 'B', ratingA: 16 },
+  ] }));
+  near(pdu(r, 'pduA').usableA, 16, 1e-9);
+  near(pdu(r, 'pduB').usableA, 12.8, 1e-9);
+  assert.equal(pdu(r, 'pduA').status, 'green');
+  assert.notEqual(pdu(r, 'pduB').status, 'green');
+});
+
+test('the 40% normal-load guideline is flagged for A/B feeds only', () => {
+  const heavy = rackInput();
+  heavy.devices.push({ id: 'big', cls: 'server', enteredW: 6000, enteredType: 'nameplate', cords: ['pduA'] });
+  const r = analyze(heavy);
+  assert.equal(pdu(r, 'pduA').normalGuidelineExceeded, true);
+  assert.equal(pdu(analyze(), 'pduA').normalGuidelineExceeded, false);
+  // a lone PDU with no feed has no A/B guideline
+  const lone = analyze({ devices: [{ id: 'x', cls: 'server', enteredW: 6000, enteredType: 'nameplate', cords: ['p'] }], pdus: [{ id: 'p', feed: null, ratingA: 30 }] });
+  assert.equal(pdu(lone, 'p').normalGuidelineExceeded, false);
+});
+
+test('a single-corded device on a failed feed loses power and raises a warning', () => {
+  const r = analyze();
+  assert.ok(r.warnings.some((w) => /fw/.test(w) && /feed A/.test(w)), r.warnings.join('|'));
+  // and its load is not carried by the survivor when A fails
+  near(pdu(r, 'pduB').byFailedFeed.A.wMax, 2771.9, W);
+});
+
+test('devices with no cord on a known PDU are unassigned but still counted in the totals', () => {
+  const input = rackInput();
+  input.devices.push({ id: 'loose', cls: 'server', enteredW: 400, enteredType: 'nameplate', cords: [] });
+  input.devices.push({ id: 'ghost', cls: 'server', enteredW: 100, enteredType: 'nameplate', cords: ['nope'] });
+  const r = analyze(input);
+  assert.equal(r.unassigned.count, 2);
+  near(r.unassigned.wMax, 500, W);
+  near(r.totals.wMax, fixture.expect.totals.wMax + 500, W);
+  near(pdu(r, 'pduA').normal.aMax, fixture.expect.normal.pduA.aMax, A, 'PDU loads are unaffected');
+  assert.ok(r.warnings.some((w) => /loose/.test(w)));
+});
+
+test('passive devices are never "unassigned"', () => {
+  const r = analyze();
+  assert.equal(r.unassigned.count, 0);
+});
+
+test('a non-redundant PDU has failover equal to normal', () => {
+  const r = analyze({ devices: [{ id: 'x', cls: 'server', enteredW: 1000, enteredType: 'nameplate', cords: ['p'] }], pdus: [{ id: 'p', feed: null, ratingA: 30 }] });
+  assert.equal(pdu(r, 'p').failover.aMax, pdu(r, 'p').normal.aMax);
+});
+
+test('mixed power factors are summed per device', () => {
+  const input = {
+    devices: [
+      { id: 'a', cls: 'server', enteredW: 1000, enteredType: 'nameplate', cords: ['p'], pf: 0.95 },
+      { id: 'b', cls: 'server', enteredW: 100, enteredType: 'nameplate', cords: ['p'], pf: 0.65 },
+    ],
+    pdus: [{ id: 'p', feed: null, ratingA: 30 }],
+  };
+  const r = analyze(input);
+  near(r.totals.aMax, 1000 / (208 * 0.95) + 100 / (208 * 0.65), 1e-9);
+  near(pdu(r, 'p').normal.aMax, r.totals.aMax, 1e-9);
+});
+
+test('a PDU can override voltage and phase', () => {
+  const input = rackInput({ pdus: [{ id: 'pduA', feed: 'A', ratingA: 30, voltageV: 120 }, { id: 'pduB', feed: 'B', ratingA: 30 }] });
+  const r = analyze(input);
+  assert.ok(pdu(r, 'pduA').normal.aMax > fixture.expect.normal.pduA.aMax * 1.5);
+  near(pdu(r, 'pduB').normal.aMax, fixture.expect.normal.pduB.aMax, A);
+});
+
+test('the legacy total (sum of entered watts) is kept beside the new figures', () => {
+  const r = analyze();
+  assert.equal(r.totals.legacyW, 750 + 750 + 250 + 674);
+});
+
+test('analyzeRack copes with an empty rack and bad input without throwing', () => {
+  const empty = analyze({ devices: [], pdus: [] });
+  assert.equal(empty.totals.wMax, 0);
+  assert.deepEqual(empty.pdus, []);
+  assert.equal(empty.worst, null);
+  assert.doesNotThrow(() => P.analyzeRack({}, settings));
+  assert.doesNotThrow(() => P.analyzeRack(undefined, settings));
+  assert.doesNotThrow(() => analyze({ devices: [{ id: 'z', cls: 'server', cords: ['p'] }], pdus: [{ id: 'p', ratingA: 0 }] }));
+});
+
+test('analyzeRack does not mutate its input', () => {
+  const input = rackInput();
+  const before = JSON.stringify(input);
+  analyze(input);
+  assert.equal(JSON.stringify(input), before);
+});
