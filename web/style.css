@@ -1078,3 +1078,11 @@ select.input { cursor: pointer; }
 }
 .cable-menu-title { display: flex; flex-direction: column; padding: 6px 10px; font-weight: 600; font-size: 13px; }
 .cable-menu-title .menu-detail { font-weight: 400; }
+
+/* Power settings dialog */
+#power-dialog { width: min(720px, calc(100vw - 32px)); }
+.power-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+.power-sub { margin: 16px 0 0; font-size: 13px; }
+.power-factors td:nth-child(2), .power-factors td:nth-child(3) { width: 96px; }
+.power-factors .input { width: 100%; }
+@media (max-width: 560px) { .power-grid { grid-template-columns: 1fr; } }

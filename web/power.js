@@ -309,7 +309,69 @@ const Power = (() => {
     return device;
   }
 
-  return { DEFAULT_SETTINGS, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
+  // ---- Settings ----
+
+  const CLASSES = ['server', 'switch', 'poe-switch', 'firewall', 'storage', 'passive', 'other'];
+  const PHASES = ['single', 'three-wye', 'three-delta'];
+  const MAX_SOURCE_LEN = 200; // as in the Go limits
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const inRange = (n, lo, hi, loOpen = false) => typeof n === 'number' && Number.isFinite(n) && (loOpen ? n > lo : n >= lo) && n <= hi;
+
+  // sanitizeSettings turns whatever was stored (or nothing) into a complete,
+  // valid settings object: good values are kept, missing or bad ones fall back
+  // to the defaults, unknown classes are dropped, and the passive row stays 0.
+  // It returns a new object and does not change its input.
+  function sanitizeSettings(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const d = DEFAULT_SETTINGS;
+    const pick = (key, lo, hi, loOpen) => (inRange(r[key], lo, hi, loOpen) ? r[key] : d[key]);
+    const out = {
+      voltageV: pick('voltageV', 100, 600),
+      phase: PHASES.includes(r.phase) ? r.phase : d.phase,
+      pf: pick('pf', 0, 1, true),
+      poeEta: pick('poeEta', 0, 1, true),
+      poeUnknownFraction: pick('poeUnknownFraction', 0, 1),
+      usableFraction: pick('usableFraction', 0, 1, true),
+      normalFeedGuideline: pick('normalFeedGuideline', 0, 1, true),
+      defaultPduRatingA: pick('defaultPduRatingA', 0, 1000, true),
+      factors: clone(d.factors),
+    };
+    const given = r.factors && typeof r.factors === 'object' ? r.factors : {};
+    for (const cls of CLASSES) {
+      const g = given[cls];
+      if (!g || typeof g !== 'object') continue;
+      const base = out.factors[cls] ?? { kNp: d.factors.server.kNp, kMax: d.factors.server.kMax, source: '' };
+      out.factors[cls] = {
+        kNp: inRange(g.kNp, 0, 1.5) ? g.kNp : base.kNp,
+        kMax: inRange(g.kMax, 0, 1.5) ? g.kMax : base.kMax,
+        source: typeof g.source === 'string' ? g.source.trim().slice(0, MAX_SOURCE_LEN) : base.source,
+      };
+    }
+    out.factors.passive = { ...out.factors.passive, kNp: 0, kMax: 0 };
+    return out;
+  }
+
+  // settingsProblem describes the first thing wrong with a settings object, in
+  // words for a form, or returns null. Unlike sanitizeSettings it doesn't repair.
+  function settingsProblem(s) {
+    if (!inRange(s?.voltageV, 100, 600)) return 'Voltage must be between 100 and 600 V.';
+    if (!PHASES.includes(s.phase)) return 'Pick a phase.';
+    if (!inRange(s.pf, 0, 1, true)) return 'The power factor must be above 0 and at most 1.';
+    if (!inRange(s.usableFraction, 0, 1, true)) return 'Usable capacity must be above 0% and at most 100%.';
+    if (!inRange(s.normalFeedGuideline, 0, 1, true)) return 'The normal-load guideline must be above 0% and at most 100%.';
+    if (!inRange(s.defaultPduRatingA, 0, 1000, true)) return 'The default PDU rating must be above 0 and at most 1000 A.';
+    if (!inRange(s.poeEta, 0, 1, true)) return 'PoE efficiency must be above 0 and at most 1.';
+    if (!inRange(s.poeUnknownFraction, 0, 1)) return 'The assumed PoE load must be between 0% and 100% of the budget.';
+    for (const [cls, f] of Object.entries(s.factors ?? {})) {
+      const name = cls.charAt(0).toUpperCase() + cls.slice(1);
+      if (!inRange(f.kNp, 0, 1.5)) return `${name}: the nameplate factor must be between 0 and 1.5.`;
+      if (!inRange(f.kMax, 0, 1.5)) return `${name}: the datasheet-max factor must be between 0 and 1.5.`;
+      if (typeof f.source === 'string' && f.source.length > MAX_SOURCE_LEN) return `${name}: the source note is longer than ${MAX_SOURCE_LEN} characters.`;
+    }
+    return null;
+  }
+
+  return { DEFAULT_SETTINGS, sanitizeSettings, settingsProblem, CLASSES, PHASES, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
 })();
 
 if (typeof module !== 'undefined') module.exports = Power;

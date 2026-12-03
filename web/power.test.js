@@ -380,3 +380,76 @@ test('the presets are typical figures: W_typ is the old number and W_max is deri
   assert.equal(router.confidence, 'datasheet');
   near(router.wMax, 42 / 0.65, 1e-9);
 });
+
+// ---- Step 4: settings ----
+
+test('sanitizeSettings: nothing given gives the defaults, which reproduce the fixture', () => {
+  const s = P.sanitizeSettings(undefined);
+  assert.deepEqual(s, P.DEFAULT_SETTINGS);
+  const r = P.analyzeRack({ devices: fixture.devices.map((d) => ({ ...d })), pdus: fixture.pdus }, { ...s, poeEta: 0.93 });
+  near(r.totals.wMax, fixture.expect.totals.wMax, W);
+  assert.notEqual(s.factors, P.DEFAULT_SETTINGS.factors, 'a copy, not the shared defaults');
+});
+
+test('sanitizeSettings: keeps good values, fills gaps, clamps or replaces bad ones', () => {
+  const s = P.sanitizeSettings({ voltageV: 120, phase: 'three-wye', pf: 0.9, usableFraction: 1, defaultPduRatingA: 20,
+    factors: { server: { kNp: 0.5 }, firewall: { kMax: 0.9, source: ' my lab ' } } });
+  assert.equal(s.voltageV, 120);
+  assert.equal(s.phase, 'three-wye');
+  assert.equal(s.pf, 0.9);
+  assert.equal(s.usableFraction, 1);
+  assert.equal(s.defaultPduRatingA, 20);
+  assert.equal(s.poeEta, P.DEFAULT_SETTINGS.poeEta, 'missing value falls back to the default');
+  assert.equal(s.factors.server.kNp, 0.5);
+  assert.equal(s.factors.server.kMax, P.DEFAULT_SETTINGS.factors.server.kMax, 'a partial row keeps the other default');
+  assert.equal(s.factors.firewall.source, 'my lab');
+  assert.equal(s.factors.storage.kNp, P.DEFAULT_SETTINGS.factors.storage.kNp, 'untouched rows stay');
+  const bad = P.sanitizeSettings({ voltageV: 5, phase: 'two', pf: 0, usableFraction: 3, poeEta: -1, factors: { toaster: { kNp: 1, kMax: 1 }, server: { kNp: 9, kMax: 'x' } } });
+  assert.equal(bad.voltageV, P.DEFAULT_SETTINGS.voltageV);
+  assert.equal(bad.phase, 'single');
+  assert.equal(bad.pf, P.DEFAULT_SETTINGS.pf);
+  assert.equal(bad.usableFraction, P.DEFAULT_SETTINGS.usableFraction);
+  assert.equal(bad.poeEta, P.DEFAULT_SETTINGS.poeEta);
+  assert.equal(bad.factors.toaster, undefined, 'unknown classes are dropped');
+  assert.equal(bad.factors.server.kNp, P.DEFAULT_SETTINGS.factors.server.kNp);
+  assert.equal(bad.factors.server.kMax, P.DEFAULT_SETTINGS.factors.server.kMax);
+});
+
+test('sanitizeSettings: the passive row is locked at zero', () => {
+  const s = P.sanitizeSettings({ factors: { passive: { kNp: 0.9, kMax: 0.9 } } });
+  assert.deepEqual([s.factors.passive.kNp, s.factors.passive.kMax], [0, 0]);
+});
+
+test('sanitizeSettings does not change its input and is idempotent', () => {
+  const raw = { voltageV: 230, factors: { server: { kNp: 0.6, kMax: 0.7, source: 'x' } } };
+  const before = JSON.stringify(raw);
+  const once = P.sanitizeSettings(raw);
+  assert.equal(JSON.stringify(raw), before);
+  assert.deepEqual(P.sanitizeSettings(once), once);
+});
+
+test('every class has a factor row, and each row has a source note', () => {
+  for (const cls of ['server', 'switch', 'firewall', 'storage', 'passive']) {
+    const row = P.DEFAULT_SETTINGS.factors[cls];
+    assert.ok(row, cls);
+    assert.ok(row.source && row.source.length > 0, `${cls} source`);
+  }
+});
+
+test('changing a factor changes the typical estimate, and only that', () => {
+  const dev = { cls: 'server', enteredW: 1000, enteredType: 'nameplate' };
+  const s = P.sanitizeSettings({ factors: { server: { kNp: 0.5 } } });
+  const r = P.deviceWatts(dev, s);
+  assert.equal(r.wTyp, 500);
+  assert.equal(r.wMax, 1000);
+});
+
+test('settingsProblem: a message for the first bad field, or null', () => {
+  assert.equal(P.settingsProblem(P.DEFAULT_SETTINGS), null);
+  assert.match(P.settingsProblem({ ...P.DEFAULT_SETTINGS, voltageV: 50 }), /Voltage/);
+  assert.match(P.settingsProblem({ ...P.DEFAULT_SETTINGS, pf: 0 }), /power factor/i);
+  assert.match(P.settingsProblem({ ...P.DEFAULT_SETTINGS, usableFraction: 1.5 }), /Usable/);
+  assert.match(P.settingsProblem({ ...P.DEFAULT_SETTINGS, defaultPduRatingA: 0 }), /rating/i);
+  assert.match(P.settingsProblem({ ...P.DEFAULT_SETTINGS, factors: { ...P.DEFAULT_SETTINGS.factors, server: { kNp: 3, kMax: 0.5, source: '' } } }), /server/i);
+  assert.match(P.settingsProblem({ ...P.DEFAULT_SETTINGS, factors: { ...P.DEFAULT_SETTINGS.factors, server: { kNp: 0.5, kMax: 0.5, source: 'x'.repeat(201) } } }), /source/i);
+});

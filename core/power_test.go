@@ -261,3 +261,96 @@ func TestExportFilenameStillWorks(t *testing.T) {
 		t.Errorf("filename = %q", got)
 	}
 }
+
+func TestPowerSettingsValidation(t *testing.T) {
+	presets := testPresets(t)
+	full := func() *PowerSettings {
+		return &PowerSettings{
+			VoltageV: 208, Phase: "single", PF: 0.95, UsableFraction: 0.8, NormalFeedGuideline: 0.4,
+			DefaultPduRatingA: 30, PoEEta: 0.92, PoEUnknownFraction: 0.5,
+			Factors: map[string]PowerFactor{"server": {KNp: 0.67, KMax: 0.75, Source: "typical servers"}},
+		}
+	}
+	with := func(edit func(*PowerSettings)) func(*File) {
+		return func(f *File) {
+			p := full()
+			edit(p)
+			f.Settings = &Settings{SlackMM: 300, RackGapMM: 1000, Power: p}
+		}
+	}
+	tests := []struct {
+		name    string
+		edit    func(*File)
+		wantErr string
+	}{
+		{"no power settings", func(f *File) { f.Settings = &Settings{SlackMM: 300, RackGapMM: 1000} }, ""},
+		{"full power settings", with(func(*PowerSettings) {}), ""},
+		{"three-phase wye and delta", with(func(p *PowerSettings) { p.Phase = "three-wye" }), ""},
+		{"voltage too low", with(func(p *PowerSettings) { p.VoltageV = 99 }), "power.voltageV must be between 100 and 600"},
+		{"voltage too high", with(func(p *PowerSettings) { p.VoltageV = 601 }), "power.voltageV must be between 100 and 600"},
+		{"unknown phase", with(func(p *PowerSettings) { p.Phase = "two" }), `power.phase: unknown phase "two"`},
+		{"power factor zero", with(func(p *PowerSettings) { p.PF = 0 }), "power.pf must be above 0 and at most 1"},
+		{"power factor above one", with(func(p *PowerSettings) { p.PF = 1.01 }), "power.pf must be above 0 and at most 1"},
+		{"usable fraction zero", with(func(p *PowerSettings) { p.UsableFraction = 0 }), "power.usableFraction must be above 0 and at most 1"},
+		{"usable fraction of 100%", with(func(p *PowerSettings) { p.UsableFraction = 1 }), ""},
+		{"usable fraction above 100%", with(func(p *PowerSettings) { p.UsableFraction = 1.2 }), "power.usableFraction must be above 0 and at most 1"},
+		{"guideline zero", with(func(p *PowerSettings) { p.NormalFeedGuideline = 0 }), "power.normalFeedGuideline must be above 0 and at most 1"},
+		{"PDU rating zero", with(func(p *PowerSettings) { p.DefaultPduRatingA = 0 }), "power.defaultPduRatingA must be above 0 and at most 1000"},
+		{"PDU rating too big", with(func(p *PowerSettings) { p.DefaultPduRatingA = 1001 }), "power.defaultPduRatingA must be above 0 and at most 1000"},
+		{"PoE efficiency zero", with(func(p *PowerSettings) { p.PoEEta = 0 }), "power.poeEta must be above 0 and at most 1"},
+		{"PoE unknown fraction above 1", with(func(p *PowerSettings) { p.PoEUnknownFraction = 1.5 }), "power.poeUnknownFraction must be between 0 and 1"},
+		{"PoE unknown fraction zero is allowed", with(func(p *PowerSettings) { p.PoEUnknownFraction = 0 }), ""},
+		{"unknown factor class", with(func(p *PowerSettings) { p.Factors["toaster"] = PowerFactor{KNp: 1, KMax: 1} }), `power.factors: unknown class "toaster"`},
+		{"factor above 1.5", with(func(p *PowerSettings) { p.Factors["server"] = PowerFactor{KNp: 2, KMax: 0.75} }), "power.factors.server.kNp must be between 0 and 1.5"},
+		{"negative factor", with(func(p *PowerSettings) { p.Factors["server"] = PowerFactor{KNp: 0.5, KMax: -0.1} }), "power.factors.server.kMax must be between 0 and 1.5"},
+		{"overlong source note", with(func(p *PowerSettings) {
+			p.Factors["server"] = PowerFactor{KNp: 0.5, KMax: 0.5, Source: strings.Repeat("x", MaxSourceLen+1)}
+		}), "power.factors.server.source is longer than"},
+		{"power settings in a rack file", func(f *File) {
+			f.Type, f.Rack, f.Racks, f.Links, f.PowerLinks = TypeRack, &f.Racks[0], nil, nil, nil
+			f.Settings = &Settings{SlackMM: 300, RackGapMM: 1000, Power: full()}
+		}, "settings: only a session file has settings"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := session([]Component{server()}, rack("r1", "Rack A", Placement{ID: "p1", ComponentID: "c1", StartU: 1}))
+			tt.edit(&f)
+			_, errs := Validate(f, presets)
+			if tt.wantErr == "" {
+				if len(errs) > 0 {
+					t.Fatalf("unexpected errors: %v", errs)
+				}
+			} else if !hasErr(errs, tt.wantErr) {
+				t.Errorf("want an error containing %q, got %v", tt.wantErr, errs)
+			}
+		})
+	}
+}
+
+func TestPowerSettingsRoundTripAndKeepCableSettings(t *testing.T) {
+	presets := testPresets(t)
+	f := session([]Component{server()})
+	f.Settings = &Settings{SlackMM: 450, RackGapMM: 2500, Power: &PowerSettings{
+		VoltageV: 120, Phase: "Three-Wye", PF: 0.9, UsableFraction: 0.8, NormalFeedGuideline: 0.4, DefaultPduRatingA: 20,
+		PoEEta: 0.93, PoEUnknownFraction: 0.5,
+		Factors: map[string]PowerFactor{"firewall": {KNp: 0.5, KMax: 0.7, Source: "low confidence"}},
+	}}
+	out, errs := BuildExport(TypeSession, "", f, presets)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	s := out.Settings
+	if s.SlackMM != 450 || s.RackGapMM != 2500 {
+		t.Errorf("cable settings lost: %+v", s)
+	}
+	if s.Power == nil || s.Power.VoltageV != 120 || s.Power.Phase != "three-wye" || s.Power.Factors["firewall"].Source != "low confidence" {
+		t.Errorf("power settings lost or not normalized: %+v", s.Power)
+	}
+	if _, errs := Validate(out, presets); len(errs) > 0 {
+		t.Errorf("export does not re-validate: %v", errs)
+	}
+	// The input is not changed by normalization.
+	if f.Settings.Power.Phase != "Three-Wye" {
+		t.Errorf("Validate changed its input: %q", f.Settings.Power.Phase)
+	}
+}

@@ -59,6 +59,10 @@
           <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Cable Lengths
         </button>
 
+        <button id="btn-power" class="btn" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Power Settings
+        </button>
+
         <h2 class="section-label">Edit</h2>
         <div class="undo-row">
           <button id="btn-undo" class="btn" type="button" aria-keyshortcuts="Control+Z Meta+Z">
@@ -316,6 +320,38 @@
       <p id="cables-total" class="cables-total"></p>
       <div class="dialog-actions">
         <button id="cables-csv" type="button" class="btn btn-outline push-left">Download CSV</button>
+        <button class="btn btn-primary" value="ok" autofocus>Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="power-dialog" class="dialog dialog-wide" aria-labelledby="power-title">
+    <form id="power-form" method="dialog">
+      <h2 id="power-title">Power settings</h2>
+      <p class="dialog-sub">Assumptions for the watt and amp estimates. Everything is stored in your session and works offline. Check the usable share and ratings against your local electrical code and your electrician.</p>
+      <div class="power-grid">
+        <label class="field"><span class="field-label">Voltage (V)</span><input id="pw-voltage" class="input" type="number" min="100" max="600" step="1"></label>
+        <label class="field"><span class="field-label">Phase</span>
+          <select id="pw-phase" class="input">
+            <option value="single">Single-phase</option>
+            <option value="three-wye">Three-phase (wye)</option>
+            <option value="three-delta">Three-phase (delta)</option>
+          </select></label>
+        <label class="field"><span class="field-label">Power factor</span><input id="pw-pf" class="input" type="number" min="0.01" max="1" step="0.01"></label>
+        <label class="field"><span class="field-label">Usable share of a rating (%)</span><input id="pw-usable" class="input" type="number" min="1" max="100" step="1"></label>
+        <label class="field"><span class="field-label">Normal load per A/B feed, at most (%)</span><input id="pw-guideline" class="input" type="number" min="1" max="100" step="1"></label>
+        <label class="field"><span class="field-label">Default PDU rating (A)</span><input id="pw-pdu" class="input" type="number" min="1" max="1000" step="1"></label>
+        <label class="field"><span class="field-label">PoE supply efficiency</span><input id="pw-eta" class="input" type="number" min="0.01" max="1" step="0.01"></label>
+        <label class="field"><span class="field-label">Assumed PoE load when unknown (% of budget)</span><input id="pw-poe-share" class="input" type="number" min="0" max="100" step="1"></label>
+      </div>
+      <h3 class="power-sub">Typical draw as a share of the rating</h3>
+      <table class="cables-table power-factors">
+        <thead><tr><th>Class</th><th>Nameplate</th><th>Datasheet max</th><th>Source note</th></tr></thead>
+        <tbody id="pw-factors"></tbody>
+      </table>
+      <p id="pw-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="pw-reset" type="button" class="btn btn-outline push-left">Reset to defaults</button>
         <button class="btn btn-primary" value="ok" autofocus>Done</button>
       </div>
     </form>

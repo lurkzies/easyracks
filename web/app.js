@@ -23,7 +23,7 @@ const app = {
 function emptyState() {
   return {
     version: FORMAT_VERSION, components: [], racks: [], links: [], powerLinks: [],
-    settings: { slackMm: DEFAULT_SLACK_MM, rackGapMm: DEFAULT_RACK_GAP_MM },
+    settings: sanitizeSettings(null),
   };
 }
 
@@ -50,12 +50,14 @@ function loadState() {
   return emptyState();
 }
 
-// sanitizeSettings fills in whatever the cable-length settings are missing or have wrong.
+// sanitizeSettings fills in whatever the session settings (cable lengths and
+// power) are missing or have wrong. Every field of the result is always present.
 function sanitizeSettings(s) {
   const ok = (v, max) => Number.isFinite(v) && v >= 0 && v <= max;
   return {
     slackMm: ok(s?.slackMm, MAX_SLACK_MM) ? Math.round(s.slackMm) : DEFAULT_SLACK_MM,
     rackGapMm: ok(s?.rackGapMm, MAX_RACK_GAP_MM) ? Math.round(s.rackGapMm) : DEFAULT_RACK_GAP_MM,
+    power: Power.sanitizeSettings(s?.power),
   };
 }
 
@@ -884,6 +886,96 @@ function onCableSetting(input, key, max, label) {
   });
 }
 
+// ---- Power settings dialog ----
+// Voltage, phase, power factor, the usable share of a rating, PDU defaults and
+// the derating table behind the typical-watts estimate. Changes apply as you type.
+
+const powerSettings = () => sanitizeSettings(app.state.settings).power;
+const POWER_FIELDS = [
+  // [input id, setting key, scale: how the form shows it relative to the stored number]
+  ['pw-voltage', 'voltageV', 1], ['pw-pf', 'pf', 1], ['pw-usable', 'usableFraction', 100], ['pw-guideline', 'normalFeedGuideline', 100],
+  ['pw-pdu', 'defaultPduRatingA', 1], ['pw-eta', 'poeEta', 1], ['pw-poe-share', 'poeUnknownFraction', 100],
+];
+
+function renderPowerDialog() {
+  const p = powerSettings();
+  const active = document.activeElement?.id;
+  for (const [id, key, scale] of POWER_FIELDS) {
+    if (active !== id) $(`#${id}`).value = Math.round(p[key] * scale * 1000) / 1000;
+  }
+  if (active !== 'pw-phase') $('#pw-phase').value = p.phase;
+  const label = (cls) => app.meta.power?.classes?.find((c) => c.id === cls)?.label ?? cls;
+  const entries = Object.entries(p.factors);
+  const body = $('#pw-factors');
+  if (body.children.length !== entries.length) {
+    body.replaceChildren(...entries.map(([cls]) => {
+      const locked = cls === 'passive';
+      const input = (field, extra) => el('input', {
+        class: 'input', disabled: locked, 'aria-label': `${label(cls)} ${field}`,
+        'data-class': cls, 'data-field': field, id: `pwf-${cls}-${field}`, ...extra,
+      });
+      const number = { type: 'number', min: '0', max: '1.5', step: '0.01' };
+      return el('tr', {},
+        el('td', {}, label(cls)),
+        el('td', {}, input('kNp', number)),
+        el('td', {}, input('kMax', number)),
+        el('td', {}, input('source', { type: 'text', maxlength: '200' })));
+    }));
+  }
+  // Update the values in place, so a field being typed in keeps its cursor.
+  for (const [cls, f] of entries) {
+    for (const field of ['kNp', 'kMax', 'source']) {
+      const input = $(`#pwf-${cls}-${field}`);
+      if (input && document.activeElement !== input) input.value = f[field] ?? '';
+    }
+  }
+}
+
+function openPowerDialog() {
+  showFormError('#pw-error', '');
+  renderPowerDialog();
+  $('#power-dialog').showModal();
+}
+
+// onPowerSetting applies a change made in the dialog if the result is valid, and says what's wrong if not.
+function onPowerSetting(change) {
+  const candidate = structuredClone(powerSettings());
+  change(candidate);
+  const problem = Power.settingsProblem(candidate);
+  showFormError('#pw-error', problem ?? '');
+  if (problem || JSON.stringify(candidate) === JSON.stringify(powerSettings())) return;
+  update((s) => {
+    s.settings = { ...sanitizeSettings(s.settings), power: candidate };
+  });
+}
+
+function onPowerField(e) {
+  const input = e.target;
+  const value = input.type === 'number' ? Number(input.value) : input.value;
+  if (input.type === 'number' && input.value.trim() === '') {
+    showFormError('#pw-error', 'Enter a number.');
+    return;
+  }
+  const field = POWER_FIELDS.find(([id]) => id === input.id);
+  if (field) {
+    onPowerSetting((p) => { p[field[1]] = value / field[2]; });
+  } else if (input.id === 'pw-phase') {
+    onPowerSetting((p) => { p.phase = input.value; });
+  } else if (input.dataset.class) {
+    onPowerSetting((p) => {
+      p.factors[input.dataset.class][input.dataset.field] = input.dataset.field === 'source' ? input.value : value;
+    });
+  }
+}
+
+function resetPowerSettings() {
+  update((s) => {
+    s.settings = { ...sanitizeSettings(s.settings), power: Power.sanitizeSettings(null) };
+  });
+  showFormError('#pw-error', '');
+  toast('Power settings reset to the defaults.');
+}
+
 // ---- DOM helpers ----
 
 const $ = (selector) => document.querySelector(selector);
@@ -1049,6 +1141,7 @@ function render() {
   hideCableTip();
   closeCableMenu();
   if ($('#cables-dialog')?.open) renderCablesDialog();
+  if ($('#power-dialog')?.open) renderPowerDialog();
   indexLinks();
   renderActions();
   renderLibrary();
@@ -3886,6 +3979,10 @@ function wireEvents() {
   $('#export-menu').addEventListener('keydown', onExportMenuKeydown);
   $('#btn-create-rack').addEventListener('click', () => openRackDialog());
   $('#btn-cables').addEventListener('click', openCablesDialog);
+  $('#btn-power').addEventListener('click', openPowerDialog);
+  $('#power-form').addEventListener('input', onPowerField);
+  $('#power-form').addEventListener('change', (e) => { if (e.target.id === 'pw-phase') onPowerField(e); });
+  $('#pw-reset').addEventListener('click', resetPowerSettings);
   $('#cables-slack').addEventListener('input', (e) => onCableSetting(e.target, 'slackMm', MAX_SLACK_MM, 'Slack'));
   $('#cables-gap').addEventListener('input', (e) => onCableSetting(e.target, 'rackGapMm', MAX_RACK_GAP_MM, 'The gap between racks'));
   $('#cables-csv').addEventListener('click', () => {

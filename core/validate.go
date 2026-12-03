@@ -480,7 +480,68 @@ func (v *validator) settings(s *Settings) *Settings {
 	}
 	v.intRange("settings", "slackMm", s.SlackMM, 0, MaxSlackMM)
 	v.intRange("settings", "rackGapMm", s.RackGapMM, 0, MaxRackGapMM)
-	return s
+	out := *s
+	out.Power = v.powerSettings(s.Power)
+	return &out
+}
+
+// powerSettings checks the electrical settings and returns a normalized copy.
+// A nil value stays nil: the app supplies the defaults.
+func (v *validator) powerSettings(p *PowerSettings) *PowerSettings {
+	if p == nil {
+		return nil
+	}
+	out := *p
+	out.Phase = strings.ToLower(strings.TrimSpace(p.Phase))
+	if !(p.VoltageV >= 100 && p.VoltageV <= 600) {
+		v.addf("settings", "power.voltageV must be between 100 and 600 (got %v)", p.VoltageV)
+	}
+	v.option("settings.power.phase", "phase", out.Phase, powerPhases)
+	if out.Phase == "" {
+		v.addf("settings.power.phase", "missing (expected %s)", optionIDs(powerPhases))
+	}
+	fraction := func(name string, x, max float64) {
+		if !(x > 0 && x <= max) {
+			v.addf("settings", "power.%s must be above 0 and at most %v (got %v)", name, max, x)
+		}
+	}
+	fraction("pf", p.PF, 1)
+	fraction("usableFraction", p.UsableFraction, 1)
+	fraction("normalFeedGuideline", p.NormalFeedGuideline, 1)
+	fraction("defaultPduRatingA", p.DefaultPduRatingA, 1000)
+	fraction("poeEta", p.PoEEta, 1)
+	if !(p.PoEUnknownFraction >= 0 && p.PoEUnknownFraction <= 1) {
+		v.addf("settings", "power.poeUnknownFraction must be between 0 and 1 (got %v)", p.PoEUnknownFraction)
+	}
+	if len(p.Factors) > 0 {
+		out.Factors = make(map[string]PowerFactor, len(p.Factors))
+		classes := make([]string, 0, len(p.Factors))
+		for class := range p.Factors {
+			classes = append(classes, class)
+		}
+		sort.Strings(classes) // stable error order
+		for _, class := range classes {
+			f := p.Factors[class]
+			if !hasOption(powerClasses, class) {
+				v.addf("settings", "power.factors: unknown class %q (expected %s)", class, optionIDs(powerClasses))
+				continue
+			}
+			for _, k := range []struct {
+				name string
+				x    float64
+			}{{"kNp", f.KNp}, {"kMax", f.KMax}} {
+				if !(k.x >= 0 && k.x <= 1.5) {
+					v.addf("settings", "power.factors.%s.%s must be between 0 and 1.5 (got %v)", class, k.name, k.x)
+				}
+			}
+			f.Source = strings.TrimSpace(f.Source)
+			if utf8.RuneCountInString(f.Source) > MaxSourceLen {
+				v.addf("settings", "power.factors.%s.source is longer than %d characters", class, MaxSourceLen)
+			}
+			out.Factors[class] = f
+		}
+	}
+	return &out
 }
 
 // route checks the waypoints of a manual route: each sits on a rack of the

@@ -28,6 +28,8 @@ const (
 	MaxRoutePoints = 32     // waypoints on one manually routed cable
 	MaxRouteMM     = 100000 // largest |x| or |y| of a waypoint
 
+	MaxSourceLen = 200 // a factor's source note
+
 	MaxSlackMM   = 5000
 	MaxRackGapMM = 50000
 
@@ -297,10 +299,39 @@ type PowerLink struct {
 	Route  *Route    `json:"route,omitempty"`
 }
 
-// Settings are the cable-length settings of a session, in millimetres.
+// Settings are the settings of a session: cable lengths (in millimetres) and
+// power estimates.
 type Settings struct {
 	SlackMM   int `json:"slackMm"`   // extra cable added at each end
 	RackGapMM int `json:"rackGapMm"` // distance between neighbouring racks
+	// Power holds the electrical settings. It is optional: the app fills in
+	// its defaults for whatever is missing, so they are not stored here.
+	Power *PowerSettings `json:"power,omitempty"`
+}
+
+// Phases a power setting can name.
+var powerPhases = []PortOption{{"single", "Single-phase"}, {"three-wye", "Three-phase (wye)"}, {"three-delta", "Three-phase (delta)"}}
+
+// PowerSettings are the electrical assumptions of a session.
+type PowerSettings struct {
+	VoltageV            float64 `json:"voltageV"`            // outlet voltage: 120 L-N, 208 L-L, 230 L-N...
+	Phase               string  `json:"phase"`               // see powerPhases
+	PF                  float64 `json:"pf"`                  // default power factor
+	UsableFraction      float64 `json:"usableFraction"`      // usable share of a rating for continuous load (0.8)
+	NormalFeedGuideline float64 `json:"normalFeedGuideline"` // share of a rating each A/B feed should stay under normally (0.4)
+	DefaultPduRatingA   float64 `json:"defaultPduRatingA"`   // for a PDU with no rating of its own
+	PoEEta              float64 `json:"poeEta"`              // PoE supply efficiency
+	PoEUnknownFraction  float64 `json:"poeUnknownFraction"`  // expected PoE load as a share of the budget, when not given
+	// Factors derate a rated wattage to a typical one, per power class: KNp for
+	// a nameplate figure, KMax for a datasheet maximum. Source is an editable note.
+	Factors map[string]PowerFactor `json:"factors,omitempty"`
+}
+
+// PowerFactor is one row of the derating table.
+type PowerFactor struct {
+	KNp    float64 `json:"kNp"`
+	KMax   float64 `json:"kMax"`
+	Source string  `json:"source,omitempty"`
 }
 
 // File is the envelope for all three export scopes:
