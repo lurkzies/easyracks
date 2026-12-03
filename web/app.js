@@ -258,12 +258,17 @@ function where(rack, startU, topU) {
 
 function rackStats(rack) {
   let usedU = 0;
-  let powerW = 0;
-  for (const p of rack.placements) {
-    usedU += heightOf(p);
-    powerW += componentOf(p).powerW;
+  for (const p of rack.placements) usedU += heightOf(p);
+  return { usedU, freeU: rack.heightU - usedU };
+}
+
+// rackPower is the power analysis of a rack (see power.js), worked out once per render.
+let powerCache = new Map();
+function rackPower(rack) {
+  if (!powerCache.has(rack.id)) {
+    powerCache.set(rack.id, Power.analyzeRack(Power.buildRackInput(app.state, rack.id, app.meta.presets), powerSettings()));
   }
-  return { usedU, freeU: rack.heightU - usedU, powerW };
+  return powerCache.get(rack.id);
 }
 
 // occupancy maps each U (index 1..heightU) to the placement mounted there, or null.
@@ -1137,6 +1142,80 @@ function setPlacementPower(id, po) {
   });
 }
 
+// ---- Power report ----
+// Per rack: totals, then each PDU's normal and failover load against its
+// usable capacity, then every device with how sure its estimate is.
+
+// powerPill is the rack's most serious PDU status, as a button that opens the report.
+function powerPill(rack) {
+  const pw = rackPower(rack);
+  const status = Power.worstStatus(pw.pdus);
+  if (!status) return null;
+  const pct = Power.formatPct(Math.max(...pw.pdus.map((p) => p.failover.pctOfRating ?? 0)));
+  return el('button', {
+    type: 'button',
+    class: `power-pill status-${status}`,
+    title: 'Open the power report',
+    onclick: () => openPowerReport(rack.id),
+  }, el('span', { class: 'dot', 'aria-hidden': 'true' }), ` ${Power.statusLabel(status)} · ${pct} on failover`);
+}
+
+let powerReportRackId = null;
+
+function openPowerReport(rackId) {
+  powerReportRackId = rackId;
+  renderPowerReport();
+  $('#power-report').showModal();
+}
+
+function renderPowerReport() {
+  const rack = rackById(powerReportRackId);
+  if (!rack) {
+    $('#power-report').close();
+    return;
+  }
+  const pw = rackPower(rack);
+  const p = powerSettings();
+  $('#pr-title').textContent = `Power: ${rack.name}`;
+  const phase = p.phase === 'single' ? 'single-phase' : p.phase === 'three-wye' ? 'three-phase (wye)' : 'three-phase (delta)';
+  $('#pr-basis').textContent = `Amps at ${p.voltageV} V ${phase}, power factor ${p.pf}. Usable capacity is ${Math.round(p.usableFraction * 100)}% of a PDU's rating unless set otherwise.`;
+  const row = (label, value, note) => el('div', { class: 'pr-row' }, el('dt', {}, label), el('dd', {}, value, note && el('span', { class: 'pr-note' }, ` ${note}`)));
+  const legacy = Power.legacyNote(pw);
+  $('#pr-summary').replaceChildren(
+    row('W_max (worst case)', `${Power.formatW(pw.totals.wMax)} · ${Power.formatAmps(pw.totals.aMax)}`, legacy ? `(${legacy})` : ''),
+    row('W_typ (estimate)', `${Power.formatW(pw.totals.wTyp)} · ${Power.formatAmps(pw.totals.aTyp)}`),
+    row('Entered wattages', Power.formatW(pw.totals.legacyW), 'the sum as entered, before the estimates'),
+  );
+
+  const pduName2 = (id) => {
+    const d = rack.pdus.find((x) => x.id === id);
+    return d ? pduName(rack, d) : id;
+  };
+  const pills = (status) => el('span', { class: `power-pill status-${status}` }, el('span', { class: 'dot', 'aria-hidden': 'true' }), ` ${Power.statusLabel(status)}`);
+  $('#pr-pdus-empty').hidden = pw.pdus.length > 0;
+  $('#pr-pdus').hidden = pw.pdus.length === 0;
+  $('#pr-pdu-body').replaceChildren(...pw.pdus.map((d) => el('tr', {},
+    el('td', {}, pduName2(d.id)),
+    el('td', {}, d.feed ?? '–'),
+    el('td', { class: 'num' }, `${d.ratingA} A`, el('span', { class: 'pr-note' }, ` (${Power.formatAmps(d.usableA)} usable)`)),
+    el('td', { class: 'num' }, `${Power.formatAmps(d.normal.aMax)} · ${Power.formatPct(d.normal.pctOfRating)}`,
+      d.normalGuidelineExceeded && el('span', { class: 'stat-warn' }, ` over ${Math.round(p.normalFeedGuideline * 100)}%`)),
+    el('td', { class: 'num' }, `${Power.formatAmps(d.failover.aMax)} · ${Power.formatPct(d.failover.pctOfRating)}`,
+      el('span', { class: 'pr-note' }, ` ${Power.scenarioLabel(d.failover.scenario)}; typ ${Power.formatAmps(d.failover.aTyp)}`)),
+    el('td', {}, pills(d.status)))));
+
+  $('#pr-warnings').replaceChildren(...pw.warnings.map((w) => el('li', {}, w)));
+  $('#pr-warnings').hidden = pw.warnings.length === 0;
+  const names = new Map(rack.placements.map((pl) => [pl.id, placementName(pl)]));
+  $('#pr-devices').hidden = pw.devices.length === 0;
+  $('#pr-device-body').replaceChildren(...pw.devices.map((d) => el('tr', {},
+    el('td', {}, names.get(d.id) ?? d.id),
+    el('td', { class: 'num' }, Power.formatW(d.wMax)),
+    el('td', { class: 'num' }, Power.formatW(d.wTyp)),
+    el('td', {}, ({ measured: 'Measured', datasheet: 'Datasheet', derated: 'Derated', 'n/a': 'Passive' })[d.confidence] ?? d.confidence),
+    el('td', { class: 'pr-note' }, d.assumptions.join('; ')))));
+}
+
 // ---- DOM helpers ----
 
 const $ = (selector) => document.querySelector(selector);
@@ -1239,7 +1318,9 @@ function psuSpec(c) {
 }
 
 function specLine(c) {
-  return `${c.heightU}U · ${plural(c.nics, 'port')} · ${psuSpec(c)} · ${c.powerW.toLocaleString()} W`;
+  const r = Power.deviceWatts(Power.deviceFromComponent(c), powerSettings());
+  const watts = r.confidence === 'n/a' ? '0 W' : `${Power.formatW(r.wMax)} max · ${Power.formatW(r.wTyp)} typ`;
+  return `${c.heightU}U · ${plural(c.nics, 'port')} · ${psuSpec(c)} · ${watts}`;
 }
 
 // psuIcons draws up to rows PSUs, C13s then C19s, and "+N" for the rest.
@@ -1299,10 +1380,12 @@ function scrollRackIntoView(id) {
 // ---- Rendering ----
 
 function render() {
+  powerCache = new Map();
   hideCableTip();
   closeCableMenu();
   if ($('#cables-dialog')?.open) renderCablesDialog();
   if ($('#power-dialog')?.open) renderPowerDialog();
+  if ($('#power-report')?.open) renderPowerReport();
   indexLinks();
   renderActions();
   renderLibrary();
@@ -1405,16 +1488,17 @@ function canvasBar() {
   const rear = isRear();
   let totals = null;
   if (racks.length > 1) {
-    const sum = { heightU: 0, usedU: 0, freeU: 0, powerW: 0 };
+    const sum = { heightU: 0, usedU: 0, freeU: 0, wMax: 0, wTyp: 0 };
     for (const r of racks) {
       const s = rackStats(r);
       sum.heightU += r.heightU;
       sum.usedU += s.usedU;
       sum.freeU += s.freeU;
-      sum.powerW += s.powerW;
+      sum.wMax += rackPower(r).totals.wMax;
+      sum.wTyp += rackPower(r).totals.wTyp;
     }
     totals = el('span', { class: 'canvas-totals' },
-      `${plural(racks.length, 'rack')} · ${sum.usedU} of ${sum.heightU}U used · ${sum.freeU}U free · ${sum.powerW.toLocaleString()} W`);
+      `${plural(racks.length, 'rack')} · ${sum.usedU} of ${sum.heightU}U used · ${sum.freeU}U free · W_max ${Power.formatW(sum.wMax)} · W_typ ${Power.formatW(sum.wTyp)}`);
   }
   const viewButton = (side, label) => el('button', {
     type: 'button',
@@ -1464,12 +1548,15 @@ function rackView(rack, index, racks) {
       el('div', { class: 'rack-heading' },
         el('h2', { class: 'rack-title' }, rack.name),
         el('p', { class: 'rack-stats' },
-          `${stats.usedU} of ${rack.heightU}U used · ${stats.freeU}U free · ${stats.powerW.toLocaleString()} W`),
+          `${stats.usedU} of ${rack.heightU}U used · ${stats.freeU}U free · ${Power.headline(rackPower(rack))}`,
+          Power.legacyNote(rackPower(rack)) && el('span', { class: 'stat-note', title: 'The sum of the wattages as entered, before the estimates' }, ` (${Power.legacyNote(rackPower(rack))})`),
+          powerPill(rack)),
         isRear() && powerStats(rack),
       ),
       el('div', { class: 'rack-actions' },
         many && iconButton('i-left', `Move ${rack.name} left`, () => moveRack(rack.id, -1), { disabled: index === 0 }),
         many && iconButton('i-right', `Move ${rack.name} right`, () => moveRack(rack.id, 1), { disabled: index === racks.length - 1 }),
+        el('button', { type: 'button', class: 'btn btn-outline btn-sm', 'aria-label': `Power report for ${rack.name}`, onclick: () => openPowerReport(rack.id) }, 'Power'),
         iconButton('i-copy', `Duplicate ${rack.name}`, () => duplicateRack(rack.id), { disabled: atRackLimit() }),
         el('button', { type: 'button', class: 'btn btn-outline btn-sm', 'aria-label': `Edit ${rack.name}`, onclick: () => openRackDialog(rack) },
           icon('i-edit'), 'Edit'),

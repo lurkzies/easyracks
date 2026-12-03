@@ -37,6 +37,7 @@
   --pdu-edge: #3b414b;
   --pdu-ink: #b6bfcc;
   --warn-text: #b45309;
+  --ok-text: #15803d;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
@@ -66,6 +67,7 @@
     --pdu-body: #1b1e24;
     --pdu-edge: #363c47;
     --warn-text: #fbbf24;
+    --ok-text: #4ade80;
   }
 }
 
@@ -1092,3 +1094,22 @@ select.input { cursor: pointer; }
 .power-details > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
 .power-summary { margin-left: 6px; font-weight: 400; color: var(--text-muted); }
 .power-details[open] > summary { margin-bottom: 8px; }
+
+/* Power status and report */
+.stat-note { color: var(--text-muted); }
+.power-pill {
+  display: inline-flex; align-items: center; gap: 2px; margin-left: 8px; padding: 1px 9px; border: 1px solid currentColor;
+  border-radius: 999px; background: transparent; font: inherit; font-size: 12px; font-weight: 600; cursor: default;
+}
+button.power-pill { cursor: pointer; }
+.power-pill .dot { width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: currentColor; }
+.status-green { color: var(--ok-text); }
+.status-amber { color: var(--warn-text); }
+.status-red { color: var(--danger-text); }
+.dialog-report { width: min(860px, calc(100vw - 32px)); }
+.pr-summary { margin: 8px 0 0; }
+.pr-row { display: flex; gap: 12px; padding: 3px 0; }
+.pr-row dt { flex: 0 0 150px; color: var(--text-muted); }
+.pr-row dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pr-note { font-weight: 400; color: var(--text-muted); font-size: 12px; }
+#power-report .cables-table td { vertical-align: top; }

@@ -480,7 +480,30 @@ const Power = (() => {
     return `W_max ${w(r.wMax)} · W_typ ${w(r.wTyp)} · ${CONFIDENCE_LABELS[r.confidence] ?? r.confidence}`;
   }
 
-  return { DEFAULT_SETTINGS, specProblem, compactSpec, describeResult, buildRackInput, sanitizeSettings, settingsProblem, CLASSES, PHASES, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
+  // ---- Report text ----
+  // Numbers are shown to the nearest watt, two decimals of an amp, and a whole
+  // percent. Nothing is rounded before this point.
+
+  const formatW = (w) => `${Math.round(w).toLocaleString('en-US')} W`;
+  const formatAmps = (a) => `${a.toFixed(2)} A`;
+  const formatPct = (p) => (typeof p === 'number' && Number.isFinite(p) ? `${Math.round(p)}%` : '–');
+  const scenarioLabel = (scenario) => (scenario ? `if feed ${scenario} fails` : 'normal');
+  const statusLabel = (status) => ({ green: 'Green', amber: 'Amber', red: 'Red' })[status] ?? status;
+
+  // headline is the one line shown in a rack's header.
+  const headline = (r) => `W_max ${formatW(r.totals.wMax)} · W_typ ${formatW(r.totals.wTyp)} · ${formatAmps(r.totals.aMax)}`;
+
+  // legacyNote keeps the old figure, the sum of the wattages as entered, in
+  // view when it isn't the same as W_max (as it is for typical-figure presets).
+  const legacyNote = (r) => (Math.round(r.totals.legacyW) === Math.round(r.totals.wMax) ? '' : `entered ${formatW(r.totals.legacyW)}`);
+
+  // worstStatus is the most serious status among PDU reports, or null with none.
+  function worstStatus(pdus) {
+    for (const s of ['red', 'amber', 'green']) if (pdus.some((p) => p.status === s)) return s;
+    return null;
+  }
+
+  return { DEFAULT_SETTINGS, formatW, formatAmps, formatPct, scenarioLabel, statusLabel, headline, legacyNote, worstStatus, specProblem, compactSpec, describeResult, buildRackInput, sanitizeSettings, settingsProblem, CLASSES, PHASES, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
 })();
 
 if (typeof module !== 'undefined') module.exports = Power;

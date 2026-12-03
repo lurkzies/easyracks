@@ -603,3 +603,47 @@ test('a PoE switch with PoE details does not claim it fell back to the switch ro
   assert.deepEqual(r.assumptions, []);
   assert.equal(P.deviceWatts({ cls: 'poe-switch', enteredW: 100, enteredType: 'nameplate' }, settings).assumptions.length, 1);
 });
+
+// ---- Step 7: report formatting ----
+
+test('formatting: watts to the nearest watt, amps to two decimals, percent to a whole number', () => {
+  assert.equal(P.formatW(3021.89), '3,022 W');
+  assert.equal(P.formatW(0), '0 W');
+  assert.equal(P.formatW(0.4), '0 W');
+  assert.equal(P.formatAmps(15.2874), '15.29 A');
+  assert.equal(P.formatAmps(0), '0.00 A');
+  assert.equal(P.formatAmps(8.275), '8.28 A');
+  assert.equal(P.formatPct(50.97), '51%');
+  assert.equal(P.formatPct(27.6), '28%');
+  assert.equal(P.formatPct(null), '–');
+  assert.equal(P.formatPct(undefined), '–');
+  assert.equal(P.formatPct(Infinity), '–');
+});
+
+test('labels for scenarios and statuses', () => {
+  assert.equal(P.scenarioLabel(null), 'normal');
+  assert.equal(P.scenarioLabel('B'), 'if feed B fails');
+  assert.deepEqual(['green', 'amber', 'red'].map(P.statusLabel), ['Green', 'Amber', 'Red']);
+  assert.equal(P.statusLabel('weird'), 'weird');
+});
+
+test('rack headline: the figures shown in a rack header, from an analysis', () => {
+  const r = P.analyzeRack({ devices: fixture.devices.map((d) => ({ ...d })), pdus: fixture.pdus }, settings);
+  assert.equal(P.headline(r), 'W_max 3,022 W · W_typ 2,057 W · 15.29 A');
+  const quiet = P.analyzeRack({ devices: [], pdus: [] }, settings);
+  assert.equal(P.headline(quiet), 'W_max 0 W · W_typ 0 W · 0.00 A');
+});
+
+test('legacyNote: the entered watts are shown only when they differ from W_max', () => {
+  const same = P.analyzeRack({ devices: [{ id: 'a', cls: 'server', enteredW: 800, enteredType: 'nameplate', cords: [] }], pdus: [] }, settings);
+  assert.equal(P.legacyNote(same), '');
+  const diff = P.analyzeRack({ devices: [{ id: 'a', cls: 'server', enteredW: 187, enteredType: 'typical', cords: [] }], pdus: [] }, settings);
+  assert.equal(P.legacyNote(diff), 'entered 187 W');
+});
+
+test('worstStatus ranks red over amber over green, and none for no PDUs', () => {
+  assert.equal(P.worstStatus([{ status: 'green' }, { status: 'amber' }]), 'amber');
+  assert.equal(P.worstStatus([{ status: 'green' }, { status: 'red' }, { status: 'amber' }]), 'red');
+  assert.equal(P.worstStatus([{ status: 'green' }]), 'green');
+  assert.equal(P.worstStatus([]), null);
+});

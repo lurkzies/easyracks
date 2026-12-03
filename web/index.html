@@ -436,6 +436,30 @@
     </form>
   </dialog>
 
+  <dialog id="power-report" class="dialog dialog-report" aria-labelledby="pr-title">
+    <form method="dialog">
+      <h2 id="pr-title">Power</h2>
+      <p id="pr-basis" class="dialog-sub"></p>
+      <dl id="pr-summary" class="pr-summary"></dl>
+      <h3 class="power-sub">PDUs</h3>
+      <p id="pr-pdus-empty" class="field-hint">This rack has no PDUs. Add a PDU, then plug PSUs into it in the rear view, to see amps per PDU.</p>
+      <table id="pr-pdus" class="cables-table">
+        <thead><tr><th>PDU</th><th>Feed</th><th class="num">Rating</th><th class="num">Normal load</th><th class="num">Worst failover</th><th>Status</th></tr></thead>
+        <tbody id="pr-pdu-body"></tbody>
+      </table>
+      <ul id="pr-warnings" class="link-notes"></ul>
+      <h3 class="power-sub">Devices</h3>
+      <table id="pr-devices" class="cables-table">
+        <thead><tr><th>Device</th><th class="num">W_max</th><th class="num">W_typ</th><th>Estimate</th><th>Assumptions</th></tr></thead>
+        <tbody id="pr-device-body"></tbody>
+      </table>
+      <p class="field-hint">W_max is the worst case and decides the status; W_typ is an estimate for planning. Green: even W_max fits in the usable capacity when one feed fails. Amber: W_typ fits but W_max does not. Red: even W_typ does not. These are planning estimates: check them against your electrical code and with your electrician.</p>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" value="ok" autofocus>Done</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="link-dialog" class="dialog" aria-labelledby="link-title">
     <form method="dialog">
       <h2 id="link-title">Network link</h2>
