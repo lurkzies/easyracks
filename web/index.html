@@ -266,6 +266,22 @@
         </label>
       </div>
       <p class="field-hint">C13 takes the standard plug on most servers and switches; C19 takes the larger, higher-current plug.</p>
+      <div class="field-row field-row-2">
+        <label class="field">
+          <span class="field-label">Feed (A/B pair)</span>
+          <select id="pdu-feed" class="input">
+            <option value="">None</option>
+            <option value="A">A</option>
+            <option value="B">B</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">Input rating (A)</span>
+          <input id="pdu-rating" class="input" type="number" min="1" max="1000" step="1" placeholder="Session default">
+        </label>
+      </div>
+      <label class="check"><input id="pdu-continuous" type="checkbox"> Rated for 100% continuous load (otherwise 80% of the rating is usable)</label>
+      <p class="field-hint">Used for the amp and failover estimates. Dual-corded devices should have one cord on an A PDU and one on a B PDU.</p>
       <div class="field">
         <span id="pdu-numbering-label" class="field-label">Outlet numbering</span>
         <div class="numbering-row">

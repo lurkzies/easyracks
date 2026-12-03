@@ -453,3 +453,104 @@ test('settingsProblem: a message for the first bad field, or null', () => {
   assert.match(P.settingsProblem({ ...P.DEFAULT_SETTINGS, factors: { ...P.DEFAULT_SETTINGS.factors, server: { kNp: 3, kMax: 0.5, source: '' } } }), /server/i);
   assert.match(P.settingsProblem({ ...P.DEFAULT_SETTINGS, factors: { ...P.DEFAULT_SETTINGS.factors, server: { kNp: 0.5, kMax: 0.5, source: 'x'.repeat(201) } } }), /source/i);
 });
+
+// ---- Step 5: PDUs, cords and the state adapter ----
+
+// Rebuild the reference rack as app state: components, one rack with two PDUs, and cords.
+function fixtureState() {
+  const components = [];
+  const placements = [];
+  const powerLinks = [];
+  const outletNext = { pduA: 1, pduB: 1 };
+  fixture.devices.forEach((d, i) => {
+    const c = {
+      id: `c_${d.id}`, name: d.id, category: d.cls === 'passive' ? 'patch-panel' : 'other', powerW: d.enteredW ?? 0, psus: Math.max(1, d.cords.length), psusC19: 0,
+      power: { class: d.cls, type: d.enteredType, typicalW: d.typicalW, typicalSource: d.typicalSource, psuMode: d.psuMode, poe: d.poe },
+    };
+    components.push(c);
+    placements.push({ id: d.id, componentId: c.id, startU: i + 1 });
+    d.cords.forEach((pduId, k) => powerLinks.push({
+      id: `w_${d.id}_${k}`, psu: { placementId: d.id, kind: 'c13', index: k + 1 }, outlet: { pduId, index: outletNext[pduId]++ },
+    }));
+  });
+  return {
+    components,
+    racks: [{ id: 'r1', name: 'Rack A', heightU: 42, placements,
+      pdus: [{ id: 'pduA', side: 'left', c13: 12, c19: 0, feed: 'A', ratingA: 30 }, { id: 'pduB', side: 'right', c13: 12, c19: 0, feed: 'B', ratingA: 30 }] }],
+    powerLinks,
+  };
+}
+
+test('buildRackInput turns app state into the analysis input, and the fixture rack gives the fixture results', () => {
+  const state = fixtureState();
+  const input = P.buildRackInput(state, 'r1', []);
+  assert.equal(input.devices.length, fixture.devices.length);
+  assert.deepEqual(input.pdus.map((p) => [p.id, p.feed, p.ratingA]), [['pduA', 'A', 30], ['pduB', 'B', 30]]);
+  assert.deepEqual(input.devices.find((d) => d.id === 'fw').cords, ['pduA']);
+  assert.deepEqual(input.devices.find((d) => d.id === 'srv1').cords, ['pduA', 'pduB']);
+  const r = P.analyzeRack(input, settings);
+  near(r.totals.wMax, fixture.expect.totals.wMax, W);
+  near(r.totals.aMax, fixture.expect.totals.aMax, A);
+  near(r.pdus.find((p) => p.id === 'pduA').normal.aMax, fixture.expect.normal.pduA.aMax, A);
+  near(r.pdus.find((p) => p.id === 'pduA').failover.aMax, 15.29, A);
+});
+
+test('buildRackInput: names, library lookup (user components and presets) and unknown components', () => {
+  const state = {
+    components: [{ id: 'c1', name: 'My box', category: 'server', powerW: 500, psus: 2 }],
+    racks: [{ id: 'r1', name: 'A', heightU: 10, pdus: [], placements: [
+      { id: 'p1', componentId: 'c1', startU: 1, label: 'web-01' },
+      { id: 'p2', componentId: 'preset:hp-dl380-g6', startU: 3 },
+      { id: 'p3', componentId: 'gone', startU: 6 },
+    ] }],
+    powerLinks: [],
+  };
+  const input = P.buildRackInput(state, 'r1', presets);
+  assert.equal(input.devices[0].name, 'web-01');
+  assert.equal(input.devices[0].enteredW, 500);
+  assert.equal(input.devices[1].name, 'HP ProLiant DL380 G6');
+  assert.equal(input.devices[1].enteredType, 'typical');
+  assert.deepEqual([input.devices[2].enteredW, input.devices[2].cls], [0, 'other'], 'an unknown component counts as 0 W');
+});
+
+test('buildRackInput: PDU feed, rating and overrides pass through; a missing rating is left for the settings default', () => {
+  const state = { components: [], powerLinks: [], racks: [{ id: 'r1', name: 'A', heightU: 10, placements: [], pdus: [
+    { id: 'd1', side: 'left', c13: 4, c19: 0 },
+    { id: 'd2', side: 'right', c13: 4, c19: 0, feed: 'B', ratingA: 16, voltageV: 120, phase: 'single', usableFraction: 1 },
+  ] }] };
+  const [d1, d2] = P.buildRackInput(state, 'r1', []).pdus;
+  assert.deepEqual([d1.feed, d1.ratingA, d1.voltageV, d1.usableFraction], [null, undefined, undefined, undefined]);
+  assert.deepEqual([d2.feed, d2.ratingA, d2.voltageV, d2.phase, d2.usableFraction], ['B', 16, 120, 'single', 1]);
+});
+
+test('buildRackInput: a cord to an outlet outside the plan, or from an outside PSU, is not on a PDU', () => {
+  const state = fixtureState();
+  state.powerLinks = [
+    { id: 'x1', psu: { placementId: 'fw', kind: 'c13', index: 1 }, outlet: { external: 'UPS 3' } },
+    { id: 'x2', psu: { external: 'rack PDU' }, outlet: { pduId: 'pduA', index: 1 } },
+  ];
+  const input = P.buildRackInput(state, 'r1', []);
+  assert.deepEqual(input.devices.find((d) => d.id === 'fw').cords, []);
+});
+
+test('cross-rack cords: a device plugged into another rack\'s PDU loads that PDU, but only its own rack counts it', () => {
+  const state = {
+    components: [{ id: 'c1', name: 'srv', category: 'server', powerW: 1000, psus: 1 }],
+    racks: [
+      { id: 'r1', name: 'A', heightU: 10, pdus: [{ id: 'dA', side: 'left', c13: 2, c19: 0, feed: 'A', ratingA: 30 }], placements: [{ id: 'mine', componentId: 'c1', startU: 1 }] },
+      { id: 'r2', name: 'B', heightU: 10, pdus: [{ id: 'dB', side: 'left', c13: 2, c19: 0, feed: 'A', ratingA: 30 }], placements: [{ id: 'guest', componentId: 'c1', startU: 1 }] },
+    ],
+    powerLinks: [
+      { id: 'w1', psu: { placementId: 'mine', kind: 'c13', index: 1 }, outlet: { pduId: 'dA', index: 1 } },
+      { id: 'w2', psu: { placementId: 'guest', kind: 'c13', index: 1 }, outlet: { pduId: 'dA', index: 2 } }, // rack B's server on rack A's PDU
+    ],
+  };
+  const a = P.analyzeRack(P.buildRackInput(state, 'r1', []), settings);
+  near(a.totals.wMax, 1000, W, 'rack A counts only its own server');
+  near(a.pdus.find((p) => p.id === 'dA').normal.wMax, 2000, W, 'but its PDU carries the guest too');
+  const b = P.analyzeRack(P.buildRackInput(state, 'r2', []), settings);
+  near(b.totals.wMax, 1000, W);
+  assert.deepEqual(b.pdus.map((p) => p.id), ['dB'], 'a PDU from another rack is used for the load but not listed');
+  assert.equal(b.unassigned.count, 0, 'the guest is on a PDU, so it is not unassigned');
+  near(b.pdus[0].normal.wMax, 0, W, 'rack B own PDU carries nothing');
+});

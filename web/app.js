@@ -3045,6 +3045,9 @@ function openPduDialog(rackId, pduId, side = 'left') {
   $('#pdu-side').value = d?.side ?? side;
   $('#pdu-c13').value = d?.c13 ?? 20;
   $('#pdu-c19').value = d?.c19 ?? 4;
+  $('#pdu-feed').value = d?.feed ?? '';
+  $('#pdu-rating').value = d?.ratingA ?? '';
+  $('#pdu-continuous').checked = d?.usableFraction === 1;
   for (const input of [$('#pdu-c13'), $('#pdu-c19')]) input.max = limit('maxOutlets', 64);
   showFormError('#pdu-error', '');
   openConnections($('#pdu-conn'), d ? pduConnections(d) : [], freeFor(d?.id));
@@ -3077,6 +3080,7 @@ function pduFormError(rack, d) {
     if (!Number.isInteger(n) || n < 0 || n > maxOutlets) return `${label} must be a whole number from 0 to ${maxOutlets}.`;
   }
   if (d.c13 + d.c19 === 0) return 'A PDU needs at least one outlet.';
+  if (d.ratingA !== 0 && !(d.ratingA > 0 && d.ratingA <= 1000)) return 'The input rating must be above 0 and at most 1000 A, or empty for the session default.';
   return '';
 }
 
@@ -3088,6 +3092,9 @@ async function onPduSubmit(e) {
     label: $('#pdu-label').value.trim(),
     c13: Number($('#pdu-c13').value),
     c19: Number($('#pdu-c19').value),
+    feed: $('#pdu-feed').value,
+    ratingA: $('#pdu-rating').value.trim() === '' ? 0 : Number($('#pdu-rating').value),
+    continuous: $('#pdu-continuous').checked,
   };
   const error = pduFormError(rack, data);
   showFormError('#pdu-error', error);
@@ -3102,7 +3109,8 @@ async function onPduSubmit(e) {
 function savePdu(rack, existing, data, plan) {
   // Connections name outlets as they are now, so they go in before any change of counts or order.
   if (existing) applyConnections(plan, pduName(rack, existing));
-  const { label, ...rest } = data;
+  const { label, feed, ratingA, continuous, ...rest } = data;
+  const keptUsable = existing?.usableFraction !== undefined && existing.usableFraction !== 1 ? existing.usableFraction : null;
   const outlets = existing?.outlets && !pduForm.resetOrder && fitOutlets(pduOutlets(existing), data.c13, data.c19);
   const custom = outlets && outlets.some((k, i) => k !== defaultOutlets(data.c13, data.c19)[i]);
   const fields = {
@@ -3112,6 +3120,9 @@ function savePdu(rack, existing, data, plan) {
     ...(custom && { outlets }),
     ...(pduForm.numbering === 'descending' && { numbering: 'descending' }),
     ...(!$('#pdu-show-numbers').checked && { hideNumbers: true }),
+    ...(feed && { feed }),
+    ...(ratingA > 0 && { ratingA }),
+    ...(keptUsable ? { usableFraction: keptUsable } : continuous && { usableFraction: 1 }),
   };
   update((s) => {
     if (!existing) {
@@ -3124,6 +3135,9 @@ function savePdu(rack, existing, data, plan) {
     delete existing.outlets;
     delete existing.numbering;
     delete existing.hideNumbers;
+    delete existing.feed;
+    delete existing.ratingA;
+    delete existing.usableFraction;
     if (existing.side !== fields.side) {
       // Moving sides: it goes on the outside of its new side.
       rack.pdus = [...rack.pdus.filter((x) => x !== existing), Object.assign(existing, fields)];

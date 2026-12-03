@@ -230,7 +230,24 @@ type PDU struct {
 	// HideNumbers stops each outlet's number being printed above it, as it
 	// is by default.
 	HideNumbers bool `json:"hideNumbers,omitempty"`
+	// Electrical details, all optional. Feed says which side of an A/B pair
+	// feeds this PDU ("A" or "B"; empty means not part of a pair). RatingA is
+	// its input rating in amps; the session default applies when 0. VoltageV
+	// and Phase override the session's. UsableFraction replaces the session's
+	// usable share of the rating (1 means rated for continuous load) and is only
+	// ever set explicitly.
+	Feed           string  `json:"feed,omitempty"`
+	RatingA        float64 `json:"ratingA,omitempty"`
+	VoltageV       float64 `json:"voltageV,omitempty"`
+	Phase          string  `json:"phase,omitempty"`
+	UsableFraction float64 `json:"usableFraction,omitempty"`
 }
+
+// PDU feeds of an A/B pair.
+const (
+	FeedA = "A"
+	FeedB = "B"
+)
 
 // Outlet numbering directions.
 const (

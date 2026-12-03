@@ -192,9 +192,12 @@ const Power = (() => {
       return { d, w, pf, pduIds: (Array.isArray(d.cords) ? d.cords : []).filter((id) => pduById.has(id)) };
     });
 
+    // Visitors (devices of other racks plugged into this rack's PDUs) load the
+    // PDUs but are not part of this rack's totals.
     const totals = { wMax: 0, wTyp: 0, aMax: 0, aTyp: 0, legacyW: 0 };
     const unassigned = { count: 0, wMax: 0, wTyp: 0 };
     for (const { d, w, pf, pduIds } of rows) {
+      if (d.visitor) continue;
       totals.wMax += w.wMax;
       totals.wTyp += w.wTyp;
       totals.aMax += amps(w.wMax, { ...electrical(), pf });
@@ -240,7 +243,7 @@ const Power = (() => {
     }
 
     const redundant = feeds.length >= 2;
-    const report = pdus.map((p) => {
+    const report = pdus.filter((p) => !p.foreign).map((p) => {
       const ratingA = p.ratingA > 0 ? p.ratingA : p.ratingA === undefined ? s.defaultPduRatingA : 0;
       const usableA = ratingA * (p.usableFraction > 0 ? p.usableFraction : s.usableFraction);
       const view = (cell) => ({ ...cell, pctOfRating: pct(cell.aMax, ratingA), pctTypOfRating: pct(cell.aTyp, ratingA) });
@@ -277,7 +280,7 @@ const Power = (() => {
     }
     return {
       totals,
-      devices: rows.map(({ d, w }) => ({ id: d.id, ...w })),
+      devices: rows.filter(({ d }) => !d.visitor).map(({ d, w }) => ({ id: d.id, ...w })),
       pdus: report,
       worst,
       unassigned,
@@ -371,7 +374,62 @@ const Power = (() => {
     return null;
   }
 
-  return { DEFAULT_SETTINGS, sanitizeSettings, settingsProblem, CLASSES, PHASES, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
+  // ---- From app state to analysis input ----
+
+  const UNKNOWN_COMPONENT = { name: 'Unknown component', category: 'other', powerW: 0, psus: 0, psusC19: 0 };
+
+  // buildRackInput gathers what analyzeRack needs for one rack from the app
+  // state ({ components, racks, powerLinks }) and the built-in presets.
+  //   devices: the rack's placements, each with the PDUs its cords go to, plus
+  //            "visitors": placements of other racks plugged into this rack's PDUs
+  //   pdus:    the rack's PDUs, plus "foreign" PDUs of other racks that its own
+  //            devices (or visitors) are plugged into; those carry load in the
+  //            analysis but are not listed in its report
+  // A cord whose outlet is outside the plan does not reach any PDU here.
+  function buildRackInput(state, rackId, presets = []) {
+    const racks = state?.racks ?? [];
+    const rack = racks.find((r) => r.id === rackId);
+    if (!rack) return { devices: [], pdus: [] };
+    const library = new Map([...(state.components ?? []), ...presets].map((c) => [c.id, c]));
+    const cordsByPlacement = new Map();
+    for (const w of state.powerLinks ?? []) {
+      const id = w?.psu?.placementId;
+      const pduId = w?.outlet?.pduId;
+      if (!id || !pduId) continue;
+      if (!cordsByPlacement.has(id)) cordsByPlacement.set(id, []);
+      cordsByPlacement.get(id).push(pduId);
+    }
+    const pduById = new Map();
+    for (const r of racks) for (const d of r.pdus ?? []) pduById.set(d.id, { d, rackId: r.id });
+    const ownPdus = new Set((rack.pdus ?? []).map((d) => d.id));
+
+    const deviceOf = (p, extra) => {
+      const c = library.get(p.componentId) ?? UNKNOWN_COMPONENT;
+      return { id: p.id, name: p.label || c.name, ...deviceFromComponent(c, p.power), cords: cordsByPlacement.get(p.id) ?? [], ...extra };
+    };
+    const devices = (rack.placements ?? []).map((p) => deviceOf(p));
+    for (const r of racks) {
+      if (r.id === rackId) continue;
+      for (const p of r.placements ?? []) {
+        if ((cordsByPlacement.get(p.id) ?? []).some((id) => ownPdus.has(id))) devices.push(deviceOf(p, { visitor: true }));
+      }
+    }
+
+    const wanted = new Set(ownPdus);
+    for (const d of devices) for (const id of d.cords) if (pduById.has(id)) wanted.add(id);
+    const pdus = [];
+    for (const [id, { d }] of pduById) {
+      if (!wanted.has(id)) continue;
+      const pdu = { id, feed: d.feed || null, foreign: !ownPdus.has(id) };
+      for (const key of ['ratingA', 'voltageV', 'phase', 'usableFraction']) if (d[key] !== undefined) pdu[key] = d[key];
+      pdus.push(pdu);
+    }
+    // The rack's own PDUs first, in order, as the rack shows them.
+    pdus.sort((a, b) => Number(a.foreign) - Number(b.foreign));
+    return { devices, pdus };
+  }
+
+  return { DEFAULT_SETTINGS, buildRackInput, sanitizeSettings, settingsProblem, CLASSES, PHASES, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
 })();
 
 if (typeof module !== 'undefined') module.exports = Power;

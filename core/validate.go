@@ -407,8 +407,28 @@ func (v *validator) rack(path string, r Rack, defs map[string]Component) Rack {
 			v.addf(dpath, "color %q must be a hex color like #1a2b3c", d.Color)
 		}
 		v.outlets(dpath, d)
+		v.pduPower(dpath, d)
 	}
 	return r
+}
+
+// pduPower checks a PDU's optional electrical details.
+func (v *validator) pduPower(path string, d PDU) {
+	switch d.Feed {
+	case "", FeedA, FeedB:
+	default:
+		v.addf(path, "feed must be %q or %q (got %q)", FeedA, FeedB, d.Feed)
+	}
+	if d.RatingA != 0 && !(d.RatingA > 0 && d.RatingA <= 1000) {
+		v.addf(path, "ratingA must be above 0 and at most 1000 (got %v)", d.RatingA)
+	}
+	if d.VoltageV != 0 && !(d.VoltageV >= 100 && d.VoltageV <= 600) {
+		v.addf(path, "voltageV must be between 100 and 600 (got %v)", d.VoltageV)
+	}
+	v.option(path+".phase", "phase", d.Phase, powerPhases)
+	if d.UsableFraction != 0 && !(d.UsableFraction > 0 && d.UsableFraction <= 1) {
+		v.addf(path, "usableFraction must be above 0 and at most 1 (got %v)", d.UsableFraction)
+	}
 }
 
 // outlets checks that a PDU's outlet order, if it has one, lists exactly its outlets.
@@ -787,6 +807,8 @@ func normalizeRack(r Rack) Rack {
 			d.Label = strings.TrimSpace(d.Label)
 			d.Color = strings.ToLower(strings.TrimSpace(d.Color))
 			d.Numbering = strings.ToLower(strings.TrimSpace(d.Numbering))
+			d.Feed = strings.ToUpper(strings.TrimSpace(d.Feed))
+			d.Phase = strings.ToLower(strings.TrimSpace(d.Phase))
 			if d.Numbering == NumberAscending {
 				d.Numbering = "" // the default
 			}

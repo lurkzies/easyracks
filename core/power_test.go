@@ -354,3 +354,73 @@ func TestPowerSettingsRoundTripAndKeepCableSettings(t *testing.T) {
 		t.Errorf("Validate changed its input: %q", f.Settings.Power.Phase)
 	}
 }
+
+func TestPDUPowerFields(t *testing.T) {
+	presets := testPresets(t)
+	withPDU := func(edit func(*PDU)) func(*File) {
+		return func(f *File) {
+			d := PDU{ID: "d1", Side: "left", C13: 8}
+			edit(&d)
+			f.Racks[0].PDUs = []PDU{d}
+		}
+	}
+	tests := []struct {
+		name    string
+		edit    func(*File)
+		wantErr string
+	}{
+		{"a PDU with no power fields", withPDU(func(*PDU) {}), ""},
+		{"feed A", withPDU(func(d *PDU) { d.Feed = "A" }), ""},
+		{"feed b is normalized", withPDU(func(d *PDU) { d.Feed = " b " }), ""},
+		{"unknown feed", withPDU(func(d *PDU) { d.Feed = "C" }), `feed must be "A" or "B" (got "C")`},
+		{"rating", withPDU(func(d *PDU) { d.RatingA = 30 }), ""},
+		{"rating of 16 A", withPDU(func(d *PDU) { d.RatingA = 16 }), ""},
+		{"negative rating", withPDU(func(d *PDU) { d.RatingA = -1 }), "ratingA must be above 0 and at most 1000"},
+		{"huge rating", withPDU(func(d *PDU) { d.RatingA = 1001 }), "ratingA must be above 0 and at most 1000"},
+		{"voltage override", withPDU(func(d *PDU) { d.VoltageV = 120 }), ""},
+		{"voltage override out of range", withPDU(func(d *PDU) { d.VoltageV = 50 }), "voltageV must be between 100 and 600"},
+		{"phase override", withPDU(func(d *PDU) { d.Phase = "three-delta" }), ""},
+		{"unknown phase override", withPDU(func(d *PDU) { d.Phase = "two" }), `phase: unknown phase "two"`},
+		{"explicit 100% rating", withPDU(func(d *PDU) { d.UsableFraction = 1 }), ""},
+		{"usable share of 0.9", withPDU(func(d *PDU) { d.UsableFraction = 0.9 }), ""},
+		{"usable share above 1", withPDU(func(d *PDU) { d.UsableFraction = 1.1 }), "usableFraction must be above 0 and at most 1"},
+		{"negative usable share", withPDU(func(d *PDU) { d.UsableFraction = -0.2 }), "usableFraction must be above 0 and at most 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := session([]Component{server()}, rack("r1", "Rack A", Placement{ID: "p1", ComponentID: "c1", StartU: 1}))
+			tt.edit(&f)
+			_, errs := Validate(f, presets)
+			if tt.wantErr == "" {
+				if len(errs) > 0 {
+					t.Fatalf("unexpected errors: %v", errs)
+				}
+			} else if !hasErr(errs, tt.wantErr) {
+				t.Errorf("want an error containing %q, got %v", tt.wantErr, errs)
+			}
+		})
+	}
+}
+
+func TestPDUPowerFieldsNormalizeAndRoundTrip(t *testing.T) {
+	presets := testPresets(t)
+	f := session([]Component{server()}, rack("r1", "Rack A", Placement{ID: "p1", ComponentID: "c1", StartU: 1}))
+	f.Racks[0].PDUs = []PDU{{ID: "d1", Side: "left", C13: 8, Feed: " a ", RatingA: 30, Phase: "Single", UsableFraction: 1}}
+	out, errs := BuildExport(TypeRack, "r1", f, presets)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	d := out.Rack.PDUs[0]
+	if d.Feed != "A" || d.RatingA != 30 || d.Phase != "single" || d.UsableFraction != 1 {
+		t.Errorf("PDU = %+v, want feed A, 30 A, single, usable 1", d)
+	}
+	raw, _ := json.Marshal(PDU{ID: "d2", Side: "right", C13: 1})
+	for _, key := range []string{"feed", "ratingA", "voltageV", "phase", "usableFraction"} {
+		if strings.Contains(string(raw), key) {
+			t.Errorf("a PDU without %s must not write the key: %s", key, raw)
+		}
+	}
+	if f.Racks[0].PDUs[0].Feed != " a " {
+		t.Error("Validate changed its input")
+	}
+}
