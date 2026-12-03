@@ -11,7 +11,8 @@ SELFHOST := rack-planner
 HOSTED   := rack-planner-hosted
 DESKTOP  := rack-planner-desktop
 
-.PHONY: all test build dist checksums clean docker-selfhost docker-hosted
+.PHONY: all test build dist checksums clean docker-selfhost docker-hosted FORCE
+FORCE:
 
 all: test build
 
@@ -40,7 +41,7 @@ DIST_TARGETS := \
 dist: $(addprefix dist/,$(DIST_TARGETS)) checksums
 
 # dist/<command>-<os>-<arch>[.exe]: the command name picks the package.
-dist/%:
+dist/%: FORCE
 	@name=$(basename $(notdir $@) .exe); \
 	arch=$${name##*-}; rest=$${name%-*}; os=$${rest##*-}; cmd=$${rest%-*}; \
 	case $$cmd in \
