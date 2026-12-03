@@ -285,7 +285,31 @@ const Power = (() => {
     };
   }
 
-  return { DEFAULT_SETTINGS, defaultClass, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
+  // deviceFromComponent turns a stored component (and, optionally, a
+  // placement's power overrides) into the input deviceWatts takes. Defaults
+  // live here, in code: a component with no power object is a nameplate figure
+  // of the class its category implies, so its old wattage is its W_max.
+  function deviceFromComponent(c, placementPower) {
+    const p = c?.power ?? {};
+    const o = placementPower ?? {};
+    const psuTotal = Math.max(0, c?.psus ?? 0) + Math.max(0, c?.psusC19 ?? 0);
+    const device = {
+      cls: p.class || defaultClass(c?.category),
+      enteredW: c?.powerW,
+      enteredType: p.type || 'nameplate',
+      psuMode: p.psuMode || (psuTotal > 1 ? '1+1' : 'single'),
+    };
+    if (p.typicalW > 0) device.typicalW = p.typicalW;
+    if (p.typicalSource) device.typicalSource = p.typicalSource;
+    if (p.pf > 0) device.pf = p.pf;
+    if (p.poe) device.poe = { ...p.poe };
+    if (o.typicalW > 0) device.typicalW = o.typicalW;
+    if (o.typicalSource) device.typicalSource = o.typicalSource;
+    if (o.expectedPdW !== undefined && o.expectedPdW !== null && device.poe) device.poe.expectedPdW = o.expectedPdW;
+    return device;
+  }
+
+  return { DEFAULT_SETTINGS, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
 })();
 
 if (typeof module !== 'undefined') module.exports = Power;

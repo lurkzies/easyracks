@@ -125,7 +125,7 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 ```json
 {
   "type": "session",
-  "version": 4,
+  "version": 5,
   "components": [
     { "id": "c_8f2a", "name": "Dell R750", "category": "server", "color": "#2563eb",
       "heightU": 2, "nics": 5, "psus": 2, "psusC19": 0, "powerW": 800,
@@ -168,11 +168,12 @@ Every file has a `type` (`components`, `rack` or `session`) and a `version`:
 - **Links** join two network ports, each given as a placement and a port numbered from 1 to its component's `nics`, counting through its port groups in order. A port can be in only one link. A session's links can span racks; a rack file holds only the links with both ends in that rack.
 - **Power links** (`powerLinks`) are power cords. A PSU is given by its placement, its type (`c13` or `c19`) and its number among that component's PSUs of that type, from 1; an outlet by its PDU and its position from the top, from 1. The outlet must be of the PSU's type, and each PSU and outlet takes one cord. A session's cords can span racks; a rack file holds only those whose PSU and PDU are both in that rack.
 - A link or power cord may have a `route`: the cable is routed by hand through `points`, each a waypoint `{ rack, x, y }` in millimetres on a rack of the file (`x` from the rack's left outer edge, so negative or above 482.6 is beside the rack; `y` up from the floor), at most 32. A cable without a `route` is routed automatically, and a `route` with no points runs straight between its ends.
+- A component's `powerW` is the wattage as entered. An optional `power` object says how to read it: `class` (`server`, `switch`, `poe-switch`, `firewall`, `storage`, `passive`, `other`; derived from the category when absent), `type` (`nameplate` the default, `datasheet-max`, or `typical`), `typicalW` with `typicalSource` (`measured` or `datasheet`), `psuMode` (`single`, `1+1`, `N+N`, `N+1`), `pf` (power factor, above 0 up to 1), and for the `poe-switch` class `poe` (`budgetW`, `baseMaxW`, `baseTypW`, optional `expectedPdW`). Defaults live in the app, never in the file, so a component without `power` stays as it is. A placement may carry `power` too (`typicalW`, `typicalSource`, `expectedPdW`) to override one instance. The built-in presets are marked `typical`, since their wattages are typical draw.
 - A session's `settings` are `slackMm` (extra cable added at each end, 0 to 5000, default 300) and `rackGapMm` (the distance between neighbouring racks, 0 to 50000, default 1000). Only sessions have settings.
 - Either end of a link or power cord can instead be `{ "external": "ISP handoff" }`: text (up to 100 characters) naming something outside the plan. At most one end of each can be. A rack file counts external ends as part of the rack.
 - Rack, placement, PDU, link and power link IDs are unique across a file.
 - Categories: `server`, `switch`, `router`, `pdu`, `patch-panel`, `other`.
-- Older files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import; version 2 files have no PDUs, links or power cords; version 3 files have no routes or settings, so every cable is routed automatically.
+- Older files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import; version 2 files have no PDUs, links or power cords; version 3 files have no routes or settings, so every cable is routed automatically; version 4 files have no `power` details, so each component's `powerW` is read as a nameplate figure. A file at version 5 is refused by older builds.
 
 What importing does:
 

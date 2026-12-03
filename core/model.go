@@ -4,9 +4,10 @@ import "strings"
 
 // FormatVersion is the version written to every JSON file. Older files are
 // still accepted: a version 1 session held a single "rack" and is upgraded,
-// version 2 files simply have no PDUs or links, and version 3 files have no
-// cable routes or settings (every cable is routed automatically).
-const FormatVersion = 4
+// version 2 files simply have no PDUs or links, version 3 files have no cable
+// routes or settings (every cable is routed automatically), and version 4 files
+// have no power details (a component's powerW is then a nameplate figure).
+const FormatVersion = 5
 
 // Limits shared by validation and the frontend (served via /api/meta).
 const (
@@ -53,10 +54,76 @@ type Component struct {
 	NICs     int    `json:"nics"`    // all network ports: the total of Ports
 	PSUs     int    `json:"psus"`    // PSUs that plug into a C13 outlet
 	PSUsC19  int    `json:"psusC19"` // PSUs that need a C19 outlet
-	PowerW   int    `json:"powerW"`
+	// PowerW is the wattage as entered. Power says what kind of figure it is
+	// (nameplate by default); a component without Power is a nameplate figure.
+	PowerW int        `json:"powerW"`
+	Power  *PowerSpec `json:"power,omitempty"`
 	// Ports describes the network ports in groups. They're numbered from 1
 	// through the groups in order, which is how links refer to them.
 	Ports []PortGroup `json:"ports,omitempty"`
+}
+
+// Power classes, wattage types, typical-figure sources and PSU modes.
+const (
+	ClassServer    = "server"
+	ClassSwitch    = "switch"
+	ClassPoESwitch = "poe-switch"
+	ClassFirewall  = "firewall"
+	ClassStorage   = "storage"
+	ClassPassive   = "passive"
+	ClassOther     = "other"
+)
+
+var (
+	powerClasses = []PortOption{
+		{ClassServer, "Server"}, {ClassSwitch, "Switch / router"}, {ClassPoESwitch, "PoE switch"},
+		{ClassFirewall, "Firewall / appliance"}, {ClassStorage, "Storage"}, {ClassPassive, "Passive (no power)"}, {ClassOther, "Other"},
+	}
+	powerTypes   = []PortOption{{"nameplate", "Nameplate / PSU rating"}, {"datasheet-max", "Datasheet maximum"}, {"typical", "Measured / datasheet typical"}}
+	powerSources = []PortOption{{"measured", "Measured"}, {"datasheet", "Datasheet"}}
+	psuModes     = []PortOption{{"single", "Single PSU"}, {"1+1", "1+1 redundant"}, {"N+N", "N+N redundant"}, {"N+1", "N+1 redundant"}}
+)
+
+// PowerSpec describes how a component's PowerW should be read. Every field is
+// optional; defaults live in code, never in stored data, so a file without a
+// power object round-trips unchanged.
+type PowerSpec struct {
+	Class         string   `json:"class,omitempty"`         // see powerClasses; empty: derived from the category
+	Type          string   `json:"type,omitempty"`          // see powerTypes; empty means nameplate
+	TypicalW      float64  `json:"typicalW,omitempty"`      // measured or datasheet typical draw, 0 if not given
+	TypicalSource string   `json:"typicalSource,omitempty"` // see powerSources; empty means datasheet
+	PSUMode       string   `json:"psuMode,omitempty"`       // see psuModes
+	PF            float64  `json:"pf,omitempty"`            // power factor, 0 if not given
+	PoE           *PoESpec `json:"poe,omitempty"`           // poe-switch class only
+}
+
+// PoESpec is a PoE switch's power budget. ExpectedPdW is the load the powered
+// devices are expected to draw; when nil, half the budget is assumed.
+type PoESpec struct {
+	BudgetW     float64  `json:"budgetW"`
+	BaseMaxW    float64  `json:"baseMaxW,omitempty"`
+	BaseTypW    float64  `json:"baseTypW,omitempty"`
+	ExpectedPdW *float64 `json:"expectedPdW,omitempty"`
+}
+
+// PlacementPower overrides power details for one placement of a component.
+type PlacementPower struct {
+	TypicalW      float64  `json:"typicalW,omitempty"`
+	TypicalSource string   `json:"typicalSource,omitempty"`
+	ExpectedPdW   *float64 `json:"expectedPdW,omitempty"`
+}
+
+// DefaultPowerClass is the power class of a component that doesn't say, from its display category.
+func DefaultPowerClass(category string) string {
+	switch category {
+	case "server":
+		return ClassServer
+	case "switch", "router":
+		return ClassSwitch
+	case "patch-panel", "pdu":
+		return ClassPassive
+	}
+	return ClassOther
 }
 
 // PortGroup is a run of alike network ports on a component.
@@ -118,6 +185,8 @@ type Placement struct {
 	ComponentID string `json:"componentId"`
 	StartU      int    `json:"startU"`
 	Label       string `json:"label,omitempty"`
+	// Power overrides the component's typical draw for this one instance.
+	Power *PlacementPower `json:"power,omitempty"`
 }
 
 type Rack struct {

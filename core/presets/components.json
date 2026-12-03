@@ -1,6 +1,6 @@
 {
   "type": "components",
-  "version": 2,
+  "version": 5,
   "components": [
     {
       "id": "preset:cisco-isr4331",
@@ -11,6 +11,7 @@
       "nics": 5,
       "psus": 1,
       "powerW": 42,
+      "power": { "class": "switch", "type": "typical", "typicalSource": "datasheet" },
       "ports": [
         {
           "count": 2,
@@ -47,6 +48,7 @@
       "nics": 26,
       "psus": 2,
       "powerW": 83,
+      "power": { "class": "switch", "type": "typical", "typicalSource": "datasheet" },
       "ports": [
         {
           "count": 24,
@@ -77,6 +79,7 @@
       "nics": 50,
       "psus": 2,
       "powerW": 117,
+      "power": { "class": "switch", "type": "typical", "typicalSource": "datasheet" },
       "ports": [
         {
           "count": 48,
@@ -107,6 +110,7 @@
       "nics": 5,
       "psus": 2,
       "powerW": 187,
+      "power": { "class": "server", "type": "typical", "typicalSource": "measured" },
       "ports": [
         {
           "count": 4,

@@ -252,6 +252,62 @@ func (v *validator) component(path string, c Component) {
 		v.addf(path, "psus and psusC19 together must be at most %d (got %d)", MaxPSUs, c.PSUs+c.PSUsC19)
 	}
 	v.intRange(path, "powerW", c.PowerW, 0, MaxPowerW)
+	v.powerSpec(path, c.Power)
+}
+
+// powerSpec checks a component's power details. A nil spec is the default and always valid.
+func (v *validator) powerSpec(path string, p *PowerSpec) {
+	if p == nil {
+		return
+	}
+	v.option(path+".power.class", "class", p.Class, powerClasses)
+	v.option(path+".power.type", "type", p.Type, powerTypes)
+	v.option(path+".power.typicalSource", "source", p.TypicalSource, powerSources)
+	v.option(path+".power.psuMode", "mode", p.PSUMode, psuModes)
+	v.watts(path, "power.typicalW", p.TypicalW)
+	if p.PF != 0 && !(p.PF > 0 && p.PF <= 1) {
+		v.addf(path, "power.pf must be above 0 and at most 1 (got %v)", p.PF)
+	}
+	if p.PoE == nil {
+		return
+	}
+	if p.Class != ClassPoESwitch {
+		v.addf(path, "power.poe: only the poe-switch class has PoE details")
+	}
+	if !(p.PoE.BudgetW > 0) || p.PoE.BudgetW > MaxPowerW {
+		v.addf(path, "power.poe.budgetW must be above 0 and at most %d (got %v)", MaxPowerW, p.PoE.BudgetW)
+	}
+	v.watts(path, "power.poe.baseMaxW", p.PoE.BaseMaxW)
+	v.watts(path, "power.poe.baseTypW", p.PoE.BaseTypW)
+	if p.PoE.ExpectedPdW != nil {
+		v.watts(path, "power.poe.expectedPdW", *p.PoE.ExpectedPdW)
+	}
+}
+
+// placementPower checks the power overrides of one placement.
+func (v *validator) placementPower(path string, p *PlacementPower) {
+	if p == nil {
+		return
+	}
+	v.option(path+".power.typicalSource", "source", p.TypicalSource, powerSources)
+	v.watts(path, "power.typicalW", p.TypicalW)
+	if p.ExpectedPdW != nil {
+		v.watts(path+".power", "expectedPdW", *p.ExpectedPdW)
+	}
+}
+
+// option checks that value (when not empty) is one of opts.
+func (v *validator) option(path, what, value string, opts []PortOption) {
+	if value != "" && !hasOption(opts, value) {
+		v.addf(path, "unknown %s %q (expected %s)", what, value, optionIDs(opts))
+	}
+}
+
+// watts checks a wattage that may be a fraction: finite, from 0 to MaxPowerW.
+func (v *validator) watts(path, field string, w float64) {
+	if math.IsNaN(w) || w < 0 || w > MaxPowerW {
+		v.addf(path, "%s must be between 0 and %d (got %v)", field, MaxPowerW, w)
+	}
 }
 
 // rack checks one rack and returns its normalized form, placements sorted by
@@ -281,6 +337,7 @@ func (v *validator) rack(path string, r Rack, defs map[string]Component) Rack {
 		v.id(ppath, p.ID)
 		v.unique(ppath, p.ID, v.placementIDs)
 		v.text(ppath, "label", p.Label, false, MaxLabelLen)
+		v.placementPower(ppath, p.Power)
 
 		def, ok := defs[p.ComponentID]
 		if !ok {
@@ -605,6 +662,7 @@ func normalizeComponent(c Component) Component {
 		}
 		c.Color = cat.Color
 	}
+	c.Power = normalizePower(c.Power)
 	// Components from before port groups only had a count: they're all downlinks.
 	if len(c.Ports) == 0 && c.NICs > 0 {
 		c.Ports = []PortGroup{{Count: c.NICs, Role: RoleDownlink}}
@@ -624,6 +682,26 @@ func normalizeComponent(c Component) Component {
 	return c
 }
 
+// normalizePower returns a copy of p with its enums trimmed and lowercased. It
+// adds no defaults: a component without a power object stays without one.
+func normalizePower(p *PowerSpec) *PowerSpec {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	lower := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	c.Class, c.Type, c.TypicalSource = lower(c.Class), lower(c.Type), lower(c.TypicalSource)
+	c.PSUMode = strings.ToUpper(strings.TrimSpace(c.PSUMode))
+	if c.PSUMode == "SINGLE" {
+		c.PSUMode = "single"
+	}
+	if c.PoE != nil {
+		poe := *c.PoE
+		c.PoE = &poe
+	}
+	return &c
+}
+
 func normalizeRack(r Rack) Rack {
 	r.ID = strings.TrimSpace(r.ID)
 	r.Name = strings.TrimSpace(r.Name)
@@ -632,6 +710,11 @@ func normalizeRack(r Rack) Rack {
 		p.ID = strings.TrimSpace(p.ID)
 		p.ComponentID = strings.TrimSpace(p.ComponentID)
 		p.Label = strings.TrimSpace(p.Label)
+		if p.Power != nil {
+			pp := *p.Power
+			pp.TypicalSource = strings.ToLower(strings.TrimSpace(pp.TypicalSource))
+			p.Power = &pp
+		}
 		ps[i] = p
 	}
 	r.Placements = ps

@@ -329,3 +329,54 @@ test('analyzeRack does not mutate its input', () => {
   analyze(input);
   assert.equal(JSON.stringify(input), before);
 });
+
+// ---- Step 3: stored data ----
+
+const legacy = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'testdata', 'legacy', 'session-v4.json'), 'utf8'));
+const presets = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'core', 'presets', 'components.json'), 'utf8')).components;
+const defs = new Map([...presets, ...legacy.components].map((c) => [c.id, c]));
+
+test('deviceFromComponent: a component with only a wattage is a nameplate figure of its category class', () => {
+  const d = P.deviceFromComponent({ category: 'server', powerW: 800, psus: 2, psusC19: 0 });
+  assert.deepEqual([d.cls, d.enteredW, d.enteredType, d.psuMode], ['server', 800, 'nameplate', '1+1']);
+  assert.equal(P.deviceFromComponent({ category: 'switch', powerW: 50, psus: 1 }).psuMode, 'single');
+  assert.equal(P.deviceFromComponent({ category: 'switch', powerW: 50, psus: 0, psusC19: 1 }).psuMode, 'single');
+  assert.equal(P.deviceFromComponent({ category: 'switch', powerW: 50, psus: 1, psusC19: 1 }).psuMode, '1+1');
+});
+
+test('deviceFromComponent: stored power details win, and a placement can override the typical', () => {
+  const c = { category: 'other', powerW: 674, psus: 2, power: { class: 'storage', type: 'datasheet-max', typicalW: 501, typicalSource: 'datasheet', psuMode: 'N+N', pf: 0.9 } };
+  const d = P.deviceFromComponent(c);
+  assert.deepEqual([d.cls, d.enteredType, d.typicalW, d.typicalSource, d.psuMode, d.pf], ['storage', 'datasheet-max', 501, 'datasheet', 'N+N', 0.9]);
+  const o = P.deviceFromComponent(c, { typicalW: 480, typicalSource: 'measured' });
+  assert.deepEqual([o.typicalW, o.typicalSource], [480, 'measured']);
+  const poe = P.deviceFromComponent({ category: 'switch', powerW: 0, power: { class: 'poe-switch', poe: { budgetW: 400, baseMaxW: 100, baseTypW: 90, expectedPdW: 200 } } }, { expectedPdW: 100 });
+  assert.equal(poe.poe.expectedPdW, 100);
+  assert.equal(c.power.typicalW, 501, 'the stored component is not changed');
+});
+
+test('legacy version 4 session: every rack keeps its old total, and user components keep it as W_max', () => {
+  for (const rack of legacy.racks) {
+    const devices = rack.placements.map((p) => ({ id: p.id, ...P.deviceFromComponent(defs.get(p.componentId)), cords: [] }));
+    const r = P.analyzeRack({ devices, pdus: [] }, P.DEFAULT_SETTINGS);
+    assert.equal(r.totals.legacyW, legacy._expectLegacyTotals[rack.name], `${rack.name} legacy total`);
+    // user components are nameplate figures, so W_max is exactly the old number
+    rack.placements.forEach((p, i) => {
+      const c = defs.get(p.componentId);
+      if (!c.id.startsWith('preset:')) assert.equal(r.devices[i].wMax, c.powerW, `${p.id} wMax`);
+    });
+  }
+});
+
+test('the presets are typical figures: W_typ is the old number and W_max is derived from it', () => {
+  const dl380 = P.deviceFromComponent(defs.get('preset:hp-dl380-g6'));
+  const r = P.deviceWatts(dl380, P.DEFAULT_SETTINGS);
+  assert.equal(r.wTyp, 187);
+  assert.equal(r.confidence, 'measured');
+  near(r.wMax, 187 / 0.75, 1e-9);
+  assert.ok(r.assumptions.some((a) => /max derived from typical/.test(a)));
+  const router = P.deviceWatts(P.deviceFromComponent(defs.get('preset:cisco-isr4331')), P.DEFAULT_SETTINGS);
+  assert.equal(router.wTyp, 42);
+  assert.equal(router.confidence, 'datasheet');
+  near(router.wMax, 42 / 0.65, 1e-9);
+});

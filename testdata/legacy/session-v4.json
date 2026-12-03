@@ -1,0 +1,32 @@
+{
+  "type": "session",
+  "version": 4,
+  "components": [
+    { "id": "c_srv", "name": "Dell R750", "category": "server", "color": "#2563eb", "heightU": 2, "nics": 2, "psus": 2, "psusC19": 0, "powerW": 800,
+      "ports": [ { "count": 2, "role": "downlink", "speed": "10G", "medium": "copper" } ] },
+    { "id": "c_sw", "name": "Access switch", "category": "switch", "color": "#047857", "heightU": 1, "nics": 24, "psus": 1, "psusC19": 0, "powerW": 120,
+      "ports": [ { "count": 24, "role": "downlink", "speed": "1G", "medium": "copper" } ] },
+    { "id": "c_pp", "name": "Patch panel", "category": "patch-panel", "color": "#475569", "heightU": 1, "nics": 0, "psus": 0, "psusC19": 0, "powerW": 0 }
+  ],
+  "racks": [
+    { "id": "r1", "name": "Rack A", "heightU": 42,
+      "placements": [
+        { "id": "p1", "componentId": "c_srv", "startU": 1, "label": "web-01" },
+        { "id": "p2", "componentId": "c_srv", "startU": 3, "label": "web-02" },
+        { "id": "p3", "componentId": "c_sw", "startU": 40, "label": "sw-1" },
+        { "id": "p4", "componentId": "preset:hp-dl380-g6", "startU": 6 }
+      ],
+      "pdus": [ { "id": "d1", "side": "left", "c13": 8, "c19": 0 }, { "id": "d2", "side": "right", "c13": 8, "c19": 0 } ] },
+    { "id": "r2", "name": "Rack B", "heightU": 24,
+      "placements": [ { "id": "p5", "componentId": "c_pp", "startU": 1 }, { "id": "p6", "componentId": "preset:cisco-isr4331", "startU": 2 } ] }
+  ],
+  "links": [
+    { "id": "l1", "a": { "placementId": "p1", "port": 1 }, "b": { "placementId": "p3", "port": 1 } }
+  ],
+  "powerLinks": [
+    { "id": "w1", "psu": { "placementId": "p1", "kind": "c13", "index": 1 }, "outlet": { "pduId": "d1", "index": 1 } },
+    { "id": "w2", "psu": { "placementId": "p1", "kind": "c13", "index": 2 }, "outlet": { "pduId": "d2", "index": 1 } }
+  ],
+  "settings": { "slackMm": 300, "rackGapMm": 1000 },
+  "_expectLegacyTotals": { "Rack A": 1907, "Rack B": 42 }
+}

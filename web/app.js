@@ -6,7 +6,7 @@
 const STORAGE_KEY = 'rackplanner.session';
 const VIEW_KEY = 'rackplanner.view';
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
-const FORMAT_VERSION = 4;
+const FORMAT_VERSION = 5;
 const DEFAULT_SLACK_MM = 300; // extra cable at each end
 const DEFAULT_RACK_GAP_MM = 1000; // between neighbouring racks
 const MAX_SLACK_MM = 5000; // as in the Go limits
@@ -2059,7 +2059,7 @@ function moveRack(id, delta) {
 // ports holds the port group rows being edited. When editing, each row that
 // was already there remembers where its ports started (from) and how many
 // there were (was), so links can follow their ports when groups change.
-const componentForm = { mode: 'create', id: null, colorTouched: false, ports: [] };
+const componentForm = { mode: 'create', id: null, colorTouched: false, ports: [], power: null };
 
 const NEW_COMPONENT = {
   name: '', category: 'server', heightU: 1, nics: 2, psus: 2, psusC19: 0, powerW: 0,
@@ -2070,6 +2070,7 @@ function openComponentDialog(mode = 'create', source = null) {
   const c = source ?? NEW_COMPONENT;
   componentForm.mode = mode;
   componentForm.id = mode === 'edit' ? c.id : null;
+  componentForm.power = source?.power ?? null; // power details aren't on the form yet; a copy keeps them
   let start = 0;
   componentForm.ports = portGroups(c).map((g) => {
     const row = { ...g, ...(mode === 'edit' && { from: start, was: g.count }) };
@@ -2266,7 +2267,7 @@ function onComponentSubmit(e) {
   const moves = mode === 'edit' ? portMoves() : null;
   update((s) => {
     if (mode !== 'edit') {
-      s.components.push({ id: newId('c'), ...data });
+      s.components.push({ id: newId('c'), ...data, ...(componentForm.power ? { power: structuredClone(componentForm.power) } : {}) });
       return;
     }
     Object.assign(s.components.find((c) => c.id === id), data);
