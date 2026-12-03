@@ -158,6 +158,51 @@
           <input id="comp-power" class="input" type="number" min="0" step="1">
         </label>
       </div>
+      <details id="comp-power-details" class="power-details">
+        <summary>Power estimate <span id="comp-power-summary" class="power-summary"></span></summary>
+        <div class="field-row field-row-2">
+          <label class="field">
+            <span class="field-label">The wattage above is a</span>
+            <select id="comp-ptype" class="input"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">Power class</span>
+            <select id="comp-pclass" class="input"></select>
+          </label>
+        </div>
+        <div class="field-row field-row-2">
+          <label class="field">
+            <span class="field-label">Typical draw, if known (W)</span>
+            <input id="comp-ptypical" class="input" type="number" min="0" step="1" placeholder="Estimated from the wattage">
+          </label>
+          <label class="field">
+            <span class="field-label">Typical draw is</span>
+            <select id="comp-psource" class="input"></select>
+          </label>
+        </div>
+        <div class="field-row field-row-2">
+          <label class="field">
+            <span class="field-label">PSU redundancy</span>
+            <select id="comp-pmode" class="input"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">Power factor (optional)</span>
+            <input id="comp-ppf" class="input" type="number" min="0.01" max="1" step="0.01" placeholder="Session default">
+          </label>
+        </div>
+        <div id="comp-poe" hidden>
+          <div class="field-row field-row-2">
+            <label class="field"><span class="field-label">PoE budget (W)</span><input id="comp-poe-budget" class="input" type="number" min="0" step="1"></label>
+            <label class="field"><span class="field-label">Expected PoE load (W)</span><input id="comp-poe-expected" class="input" type="number" min="0" step="1" placeholder="Half the budget"></label>
+          </div>
+          <div class="field-row field-row-2">
+            <label class="field"><span class="field-label">Base max, without PoE (W)</span><input id="comp-poe-basemax" class="input" type="number" min="0" step="1"></label>
+            <label class="field"><span class="field-label">Base typical, without PoE (W)</span><input id="comp-poe-basetyp" class="input" type="number" min="0" step="1"></label>
+          </div>
+        </div>
+        <p id="comp-power-result" class="field-hint"></p>
+        <p class="field-hint">W_max is the worst case, used for pass/fail checks. W_typ is an estimate for planning. With redundant PSUs, enter the rating of ONE PSU.</p>
+      </details>
       <div class="field">
         <div class="field-head">
           <span id="comp-ports-label" class="field-label">Network ports</span>
@@ -213,6 +258,24 @@
         <input id="placement-start" class="input" type="number" min="1" step="1" required>
       </label>
       <p id="placement-hint" class="field-hint"></p>
+      <details id="placement-power" class="power-details">
+        <summary>Power for this unit</summary>
+        <div class="field-row field-row-2">
+          <label class="field">
+            <span class="field-label">Measured or expected typical draw (W)</span>
+            <input id="placement-ptypical" class="input" type="number" min="0" step="1" placeholder="Same as the component">
+          </label>
+          <label class="field">
+            <span class="field-label">This figure is</span>
+            <select id="placement-psource" class="input"></select>
+          </label>
+        </div>
+        <label id="placement-pd-field" class="field" hidden>
+          <span class="field-label">Expected PoE load (W)</span>
+          <input id="placement-ppd" class="input" type="number" min="0" step="1" placeholder="Same as the component">
+        </label>
+        <p class="field-hint">Overrides the component's typical draw for this one unit only.</p>
+      </details>
       <section id="placement-conn" class="conn" aria-labelledby="placement-conn-title">
         <div class="field-head">
           <h3 id="placement-conn-title" class="field-label">Connections</h3>

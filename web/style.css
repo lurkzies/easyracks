@@ -1086,3 +1086,9 @@ select.input { cursor: pointer; }
 .power-factors td:nth-child(2), .power-factors td:nth-child(3) { width: 96px; }
 .power-factors .input { width: 100%; }
 @media (max-width: 560px) { .power-grid { grid-template-columns: 1fr; } }
+
+/* Power estimate in the component and placement dialogs */
+.power-details { margin: 12px 0 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.power-details > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.power-summary { margin-left: 6px; font-weight: 400; color: var(--text-muted); }
+.power-details[open] > summary { margin-bottom: 8px; }

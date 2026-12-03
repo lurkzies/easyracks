@@ -78,10 +78,11 @@ const Power = (() => {
 
     const type = ENTERED_TYPES.includes(d.enteredType) ? d.enteredType : 'nameplate';
     if (d.enteredType !== undefined && type !== d.enteredType) assumptions.push(`unknown wattage type "${d.enteredType}": treated as nameplate`);
-    const row = factorRow(d.cls, s, assumptions);
+    const hasPoe = d.poe && isWatts(d.poe.budgetW) && d.poe.budgetW > 0;
+    // A PoE switch with PoE details doesn't use a factor row for its estimate.
+    const row = factorRow(d.cls, s, hasPoe ? [] : assumptions);
 
     let entered = d.enteredW;
-    const hasPoe = d.poe && isWatts(d.poe.budgetW) && d.poe.budgetW > 0;
     if (!isWatts(entered)) {
       if (!hasPoe) assumptions.push('no usable wattage entered: counted as 0 W');
       entered = 0;
@@ -429,7 +430,57 @@ const Power = (() => {
     return { devices, pdus };
   }
 
-  return { DEFAULT_SETTINGS, buildRackInput, sanitizeSettings, settingsProblem, CLASSES, PHASES, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
+  // ---- Forms ----
+
+  // specProblem describes the first thing wrong with a component's power object,
+  // in words for a form, or returns null.
+  function specProblem(p, maxW = 100000) {
+    if (!p) return null;
+    if (p.typicalW !== undefined && !inRange(p.typicalW, 0, maxW)) return `The typical wattage must be between 0 and ${maxW.toLocaleString('en-US')} W.`;
+    if (p.pf !== undefined && !inRange(p.pf, 0, 1, true)) return 'The power factor must be above 0 and at most 1.';
+    if (p.poe) {
+      if (p.class !== 'poe-switch') return 'PoE details only apply to the PoE switch class.';
+      if (!inRange(p.poe.budgetW, 0, maxW, true)) return `The PoE budget must be above 0 and at most ${maxW.toLocaleString('en-US')} W.`;
+      for (const [key, name] of [['baseMaxW', 'base maximum'], ['baseTypW', 'base typical']]) {
+        if (p.poe[key] !== undefined && !inRange(p.poe[key], 0, maxW)) return `The PoE switch's ${name} wattage must be between 0 and ${maxW.toLocaleString('en-US')} W.`;
+      }
+      if (p.poe.expectedPdW !== undefined && !inRange(p.poe.expectedPdW, 0, maxW)) return `The expected PoE load must be between 0 and ${maxW.toLocaleString('en-US')} W.`;
+    }
+    return null;
+  }
+
+  // compactSpec returns the power object to store for a form's values: just
+  // what differs from the defaults (see deviceFromComponent), or null for none.
+  function compactSpec(spec, comp) {
+    const s = spec ?? {};
+    const out = {};
+    const defaultCls = defaultClass(comp?.category);
+    if (s.class && s.class !== defaultCls) out.class = s.class;
+    if (s.type && s.type !== 'nameplate') out.type = s.type;
+    if (s.typicalW > 0) {
+      out.typicalW = s.typicalW;
+      if (s.typicalSource) out.typicalSource = s.typicalSource;
+    }
+    const psuTotal = Math.max(0, comp?.psus ?? 0) + Math.max(0, comp?.psusC19 ?? 0);
+    if (s.psuMode && s.psuMode !== (psuTotal > 1 ? '1+1' : 'single')) out.psuMode = s.psuMode;
+    if (s.pf > 0) out.pf = s.pf;
+    if ((s.class || defaultCls) === 'poe-switch' && s.poe && s.poe.budgetW > 0) {
+      out.poe = { budgetW: s.poe.budgetW };
+      for (const key of ['baseMaxW', 'baseTypW', 'expectedPdW']) if (typeof s.poe[key] === 'number') out.poe[key] = s.poe[key];
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  const CONFIDENCE_LABELS = { measured: 'Measured', datasheet: 'Datasheet', derated: 'Derated' };
+
+  // describeResult is the one-line summary of a deviceWatts result.
+  function describeResult(r) {
+    if (r.confidence === 'n/a') return 'Passive: 0 W';
+    const w = (n) => `${Math.round(n).toLocaleString('en-US')} W`;
+    return `W_max ${w(r.wMax)} · W_typ ${w(r.wTyp)} · ${CONFIDENCE_LABELS[r.confidence] ?? r.confidence}`;
+  }
+
+  return { DEFAULT_SETTINGS, specProblem, compactSpec, describeResult, buildRackInput, sanitizeSettings, settingsProblem, CLASSES, PHASES, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
 })();
 
 if (typeof module !== 'undefined') module.exports = Power;

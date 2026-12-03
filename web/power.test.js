@@ -554,3 +554,52 @@ test('cross-rack cords: a device plugged into another rack\'s PDU loads that PDU
   assert.equal(b.unassigned.count, 0, 'the guest is on a PDU, so it is not unassigned');
   near(b.pdus[0].normal.wMax, 0, W, 'rack B own PDU carries nothing');
 });
+
+// ---- Step 6: input forms ----
+
+test('specProblem: a message for the first bad field of a component power object, or null', () => {
+  assert.equal(P.specProblem(null), null);
+  assert.equal(P.specProblem({}), null);
+  assert.equal(P.specProblem({ class: 'server', type: 'typical', typicalW: 500, typicalSource: 'measured', psuMode: '1+1', pf: 0.95 }), null);
+  assert.match(P.specProblem({ typicalW: -1 }), /typical/i);
+  assert.match(P.specProblem({ typicalW: 200000 }), /typical/i);
+  assert.match(P.specProblem({ pf: 1.5 }), /power factor/i);
+  assert.match(P.specProblem({ pf: -1 }), /power factor/i);
+  assert.match(P.specProblem({ class: 'poe-switch', poe: { budgetW: 0 } }), /budget/i);
+  assert.match(P.specProblem({ class: 'poe-switch', poe: { budgetW: 100, baseMaxW: -2 } }), /base/i);
+  assert.match(P.specProblem({ class: 'poe-switch', poe: { budgetW: 100, expectedPdW: -2 } }), /expected/i);
+  assert.equal(P.specProblem({ class: 'poe-switch', poe: { budgetW: 100, expectedPdW: 0 } }), null, 'zero expected load is allowed');
+  assert.match(P.specProblem({ class: 'server', poe: { budgetW: 100 } }), /PoE/);
+});
+
+test('compactSpec drops everything that is just the default, so stored data stays minimal', () => {
+  const comp = { category: 'server', psus: 2, psusC19: 0 };
+  // everything at its default: nothing to store
+  assert.equal(P.compactSpec({ class: 'server', type: 'nameplate', psuMode: '1+1' }, comp), null);
+  // a class that differs from the category's default is kept
+  assert.deepEqual(P.compactSpec({ class: 'storage', type: 'nameplate', psuMode: '1+1' }, comp), { class: 'storage' });
+  assert.deepEqual(P.compactSpec({ class: 'server', type: 'datasheet-max', psuMode: 'N+N', typicalW: 501, typicalSource: 'measured', pf: 0.9 }, comp),
+    { type: 'datasheet-max', typicalW: 501, typicalSource: 'measured', psuMode: 'N+N', pf: 0.9 });
+  // single-PSU component: 'single' is its default
+  assert.equal(P.compactSpec({ psuMode: 'single' }, { category: 'other', psus: 1, psusC19: 0 }), null);
+  // a typical source with no typical value is meaningless
+  assert.equal(P.compactSpec({ typicalSource: 'measured' }, comp), null);
+  // poe is kept only for the poe-switch class, and zero expected PD load survives
+  assert.deepEqual(P.compactSpec({ class: 'poe-switch', poe: { budgetW: 400, baseMaxW: 100, baseTypW: 90, expectedPdW: 0 } }, { category: 'switch', psus: 1 }),
+    { class: 'poe-switch', poe: { budgetW: 400, baseMaxW: 100, baseTypW: 90, expectedPdW: 0 } });
+  assert.equal(P.compactSpec({ class: 'server', poe: { budgetW: 400 } }, comp), null);
+});
+
+test('describeResult: the one-line summary shown next to the wattage', () => {
+  const r = P.deviceWatts({ cls: 'server', enteredW: 750, enteredType: 'nameplate' }, settings);
+  assert.equal(P.describeResult(r), 'W_max 750 W · W_typ 503 W · Derated');
+  const m = P.deviceWatts({ cls: 'server', enteredW: 750, enteredType: 'nameplate', typicalW: 1234, typicalSource: 'measured' }, settings);
+  assert.equal(P.describeResult(m), 'W_max 750 W · W_typ 1,234 W · Measured');
+  assert.equal(P.describeResult(P.deviceWatts({ cls: 'passive' }, settings)), 'Passive: 0 W');
+});
+
+test('a PoE switch with PoE details does not claim it fell back to the switch row', () => {
+  const r = P.deviceWatts({ cls: 'poe-switch', enteredType: 'datasheet-max', poe: { budgetW: 437, baseMaxW: 128, baseTypW: 116, expectedPdW: 288 } }, settings);
+  assert.deepEqual(r.assumptions, []);
+  assert.equal(P.deviceWatts({ cls: 'poe-switch', enteredW: 100, enteredType: 'nameplate' }, settings).assumptions.length, 1);
+});

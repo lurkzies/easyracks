@@ -976,6 +976,167 @@ function resetPowerSettings() {
   toast('Power settings reset to the defaults.');
 }
 
+// ---- Power estimate fields of the component dialog ----
+// What the form shows: the wattage, how to read it, and a live W_max / W_typ.
+// Only what differs from the defaults is stored (see Power.compactSpec).
+
+const powerChoices = () => app.meta.power ?? { classes: [], types: [], sources: [], psuModes: [] };
+const psuTotalOnForm = () => (Number($('#comp-psus').value) || 0) + (Number($('#comp-psus-c19').value) || 0);
+const defaultPsuMode = () => (psuTotalOnForm() > 1 ? '1+1' : 'single');
+
+function fillOptions(select, options) {
+  select.replaceChildren(...options.map((o) => el('option', { value: o.id }, o.label)));
+}
+
+function fillPowerForm(c) {
+  const p = c.power ?? {};
+  const choices = powerChoices();
+  fillOptions($('#comp-ptype'), choices.types);
+  fillOptions($('#comp-pclass'), choices.classes);
+  fillOptions($('#comp-psource'), choices.sources);
+  fillOptions($('#comp-pmode'), choices.psuModes);
+  componentForm.classTouched = !!p.class;
+  componentForm.modeTouched = !!p.psuMode;
+  $('#comp-ptype').value = p.type ?? 'nameplate';
+  $('#comp-pclass').value = p.class ?? Power.defaultClass(c.category);
+  $('#comp-ptypical').value = p.typicalW ?? '';
+  $('#comp-psource').value = p.typicalSource ?? 'datasheet';
+  $('#comp-pmode').value = p.psuMode ?? ((c.psus ?? 0) + (c19Psus(c)) > 1 ? '1+1' : 'single');
+  $('#comp-ppf').value = p.pf ?? '';
+  $('#comp-poe-budget').value = p.poe?.budgetW ?? '';
+  $('#comp-poe-expected').value = p.poe?.expectedPdW ?? '';
+  $('#comp-poe-basemax').value = p.poe?.baseMaxW ?? '';
+  $('#comp-poe-basetyp').value = p.poe?.baseTypW ?? '';
+  // Open the section when the component already has details worth seeing.
+  $('#comp-power-details').open = !!c.power;
+  syncPowerForm();
+}
+
+const powerFormLocked = () => $('#comp-pclass').value === 'passive';
+
+const optionalNumber = (selector) => {
+  const raw = $(selector).value.trim();
+  return raw === '' ? undefined : Number(raw);
+};
+
+// readPowerSpec reads the power fields as typed, with nothing dropped, so they can be checked.
+function readPowerSpec() {
+  const poeOn = $('#comp-pclass').value === 'poe-switch' && $('#comp-poe-budget').value.trim() !== '';
+  const spec = {
+    class: $('#comp-pclass').value,
+    type: $('#comp-ptype').value,
+    typicalW: optionalNumber('#comp-ptypical'),
+    typicalSource: $('#comp-psource').value,
+    psuMode: $('#comp-pmode').value,
+    pf: optionalNumber('#comp-ppf'),
+    poe: poeOn ? {
+      budgetW: Number($('#comp-poe-budget').value),
+      baseMaxW: optionalNumber('#comp-poe-basemax'),
+      baseTypW: optionalNumber('#comp-poe-basetyp'),
+      expectedPdW: optionalNumber('#comp-poe-expected'),
+    } : undefined,
+  };
+  for (const key of Object.keys(spec)) if (spec[key] === undefined) delete spec[key];
+  if (spec.poe) for (const key of Object.keys(spec.poe)) if (spec.poe[key] === undefined) delete spec.poe[key];
+  return spec;
+}
+
+// readPowerForm returns the power object to store, or null when everything is at its default.
+function readPowerForm() {
+  return Power.compactSpec(readPowerSpec(), {
+    category: $('#comp-category').value,
+    psus: Number($('#comp-psus').value) || 0,
+    psusC19: Number($('#comp-psus-c19').value) || 0,
+  });
+}
+
+// syncPowerForm keeps the form consistent: the class and PSU mode follow the
+// category and PSU count until they're chosen by hand, PoE fields show for PoE
+// switches, passive gear is locked at 0 W, and the result line is current.
+function syncPowerForm() {
+  if (!componentForm.classTouched) $('#comp-pclass').value = Power.defaultClass($('#comp-category').value);
+  if (!componentForm.modeTouched) $('#comp-pmode').value = defaultPsuMode();
+  const passive = powerFormLocked();
+  $('#comp-poe').hidden = $('#comp-pclass').value !== 'poe-switch';
+  for (const id of ['comp-ptype', 'comp-ptypical', 'comp-psource', 'comp-pmode', 'comp-ppf', 'comp-power']) $(`#${id}`).disabled = passive;
+  if (passive) $('#comp-power').value = 0;
+  updatePowerResult();
+}
+
+function updatePowerResult() {
+  const c = readComponentFormSafe();
+  const result = Power.deviceWatts(Power.deviceFromComponent(c), powerSettings());
+  const text = Power.describeResult(result);
+  $('#comp-power-summary').textContent = `· ${text}`;
+  $('#comp-power-result').textContent = [text, ...result.assumptions.map((a) => `Assumption: ${a}.`)].join(' ');
+}
+
+// The same as the power part of readComponentForm, but never throws on half-typed input.
+function readComponentFormSafe() {
+  const n = (selector) => {
+    const v = Number($(selector).value);
+    return Number.isFinite(v) ? v : 0;
+  };
+  return {
+    category: $('#comp-category').value,
+    psus: n('#comp-psus'),
+    psusC19: n('#comp-psus-c19'),
+    powerW: powerFormLocked() ? 0 : n('#comp-power'),
+    power: readPowerForm() ?? undefined,
+  };
+}
+
+function onPowerFormInput(e) {
+  if (e.target.id === 'comp-pclass') componentForm.classTouched = true;
+  if (e.target.id === 'comp-pmode') componentForm.modeTouched = true;
+  syncPowerForm();
+}
+
+// ---- Power for one placement ----
+
+function fillPlacementPower(p, c) {
+  fillOptions($('#placement-psource'), powerChoices().sources);
+  $('#placement-ptypical').value = p.power?.typicalW ?? '';
+  $('#placement-psource').value = p.power?.typicalSource ?? 'datasheet';
+  const poe = Power.deviceFromComponent(c).poe;
+  $('#placement-pd-field').hidden = !poe;
+  $('#placement-ppd').value = p.power?.expectedPdW ?? '';
+  $('#placement-power').open = !!p.power;
+  $('#placement-power').hidden = (c.power?.class || Power.defaultClass(c.category)) === 'passive';
+}
+
+// readPlacementPower returns the override to store for the placement dialog, or null.
+function readPlacementPower() {
+  const typical = optionalNumber('#placement-ptypical');
+  const pd = $('#placement-pd-field').hidden ? undefined : optionalNumber('#placement-ppd');
+  const out = {};
+  if (typical !== undefined) {
+    out.typicalW = typical;
+    out.typicalSource = $('#placement-psource').value;
+  }
+  if (pd !== undefined) out.expectedPdW = pd;
+  return Object.keys(out).length ? out : null;
+}
+
+function placementPowerProblem(po) {
+  const max = limit('maxPowerW', 100000);
+  for (const [key, label] of [['typicalW', 'typical draw'], ['expectedPdW', 'expected PoE load']]) {
+    if (po?.[key] !== undefined && !(Number.isFinite(po[key]) && po[key] >= 0 && po[key] <= max)) {
+      return `The ${label} must be between 0 and ${max.toLocaleString()} W.`;
+    }
+  }
+  return '';
+}
+
+function setPlacementPower(id, po) {
+  const { p } = locatePlacement(id);
+  if (JSON.stringify(p.power ?? null) === JSON.stringify(po)) return;
+  update(() => {
+    if (po) p.power = po;
+    else delete p.power;
+  });
+}
+
 // ---- DOM helpers ----
 
 const $ = (selector) => document.querySelector(selector);
@@ -2152,7 +2313,7 @@ function moveRack(id, delta) {
 // ports holds the port group rows being edited. When editing, each row that
 // was already there remembers where its ports started (from) and how many
 // there were (was), so links can follow their ports when groups change.
-const componentForm = { mode: 'create', id: null, colorTouched: false, ports: [], power: null };
+const componentForm = { mode: 'create', id: null, colorTouched: false, ports: [], classTouched: false, modeTouched: false };
 
 const NEW_COMPONENT = {
   name: '', category: 'server', heightU: 1, nics: 2, psus: 2, psusC19: 0, powerW: 0,
@@ -2163,7 +2324,6 @@ function openComponentDialog(mode = 'create', source = null) {
   const c = source ?? NEW_COMPONENT;
   componentForm.mode = mode;
   componentForm.id = mode === 'edit' ? c.id : null;
-  componentForm.power = source?.power ?? null; // power details aren't on the form yet; a copy keeps them
   let start = 0;
   componentForm.ports = portGroups(c).map((g) => {
     const row = { ...g, ...(mode === 'edit' && { from: start, was: g.count }) };
@@ -2182,6 +2342,7 @@ function openComponentDialog(mode = 'create', source = null) {
   $('#comp-psus').value = c.psus;
   $('#comp-psus-c19').value = c19Psus(c);
   $('#comp-power').value = c.powerW;
+  fillPowerForm(c);
 
   const titles = { create: 'Create component', edit: 'Edit component', duplicate: 'Duplicate component' };
   const submits = { create: 'Create component', edit: 'Save', duplicate: 'Create copy' };
@@ -2292,7 +2453,8 @@ function readComponentForm() {
     ports,
     psus: Number($('#comp-psus').value),
     psusC19: Number($('#comp-psus-c19').value),
-    powerW: Number($('#comp-power').value),
+    powerW: powerFormLocked() ? 0 : Number($('#comp-power').value),
+    power: readPowerForm(),
   };
 }
 
@@ -2300,6 +2462,8 @@ function componentFormError(c) {
   if (!c.name) return 'Give the component a name.';
   if (c.name.length > limit('maxNameLen', 100)) return `Keep the name under ${limit('maxNameLen', 100)} characters.`;
   if (!app.meta.categories.some((cat) => cat.id === c.category)) return 'Pick a category.';
+  const powerProblem = Power.specProblem(readPowerSpec(), limit('maxPowerW', 100000));
+  if (powerProblem) return powerProblem;
   if (!/^#[0-9a-f]{6}$/.test(c.color)) return 'Pick a color.';
   const ranges = [
     ['Height', c.heightU, 1, limit('maxRackU', 60)],
@@ -2358,12 +2522,16 @@ function onComponentSubmit(e) {
 
   const { mode, id } = componentForm;
   const moves = mode === 'edit' ? portMoves() : null;
+  const { power, ...fields } = data;
   update((s) => {
     if (mode !== 'edit') {
-      s.components.push({ id: newId('c'), ...data, ...(componentForm.power ? { power: structuredClone(componentForm.power) } : {}) });
+      s.components.push({ id: newId('c'), ...fields, ...(power ? { power } : {}) });
       return;
     }
-    Object.assign(s.components.find((c) => c.id === id), data);
+    const comp = s.components.find((c) => c.id === id);
+    Object.assign(comp, fields);
+    if (power) comp.power = power;
+    else delete comp.power;
     // Links stay on their ports, whose numbers may have changed.
     const ours = new Set(placementsOf(id).map((p) => p.id));
     const follow = (e) => (ours.has(e.placementId) ? { ...e, port: moves.get(e.port) } : e);
@@ -2499,6 +2667,7 @@ function openPlacementDialog(id) {
   $('#placement-rack').value = rack.id;
   $('#placement-rack-field').hidden = app.state.racks.length < 2;
   $('#placement-start').value = p.startU;
+  fillPlacementPower(p, c);
   showFormError('#placement-error', '');
   updatePlacementHint();
   openConnections($('#placement-conn'), placementConnections(p), freeFor(p.id));
@@ -2526,14 +2695,16 @@ async function onPlacementSubmit(e) {
   const error = Number.isInteger(startU)
     ? fitProblem(target, heightOf(p), startU, p.id)
     : 'The position must be a whole number.';
-  showFormError('#placement-error', error);
-  if (error) return;
+  const powerOverride = readPlacementPower();
+  showFormError('#placement-error', error || placementPowerProblem(powerOverride));
+  if (error || placementPowerProblem(powerOverride)) return;
   const plan = await confirmConnections('#placement-error');
   if (!plan) return;
   $('#placement-dialog').close();
   batch(() => {
     applyConnections(plan, placementName(p));
     movePlacement(p.id, target.id, startU, $('#placement-label').value.trim());
+    setPlacementPower(p.id, powerOverride);
   });
 }
 
@@ -3994,6 +4165,12 @@ function wireEvents() {
   $('#btn-create-rack').addEventListener('click', () => openRackDialog());
   $('#btn-cables').addEventListener('click', openCablesDialog);
   $('#btn-power').addEventListener('click', openPowerDialog);
+  $('#comp-power-details').addEventListener('input', onPowerFormInput);
+  $('#comp-power-details').addEventListener('change', onPowerFormInput);
+  for (const id of ['comp-power', 'comp-psus', 'comp-psus-c19', 'comp-category']) {
+    $(`#${id}`).addEventListener('input', () => syncPowerForm());
+    $(`#${id}`).addEventListener('change', () => syncPowerForm());
+  }
   $('#power-form').addEventListener('input', onPowerField);
   $('#power-form').addEventListener('change', (e) => { if (e.target.id === 'pw-phase') onPowerField(e); });
   $('#pw-reset').addEventListener('click', resetPowerSettings);
