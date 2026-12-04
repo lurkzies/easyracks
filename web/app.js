@@ -2410,7 +2410,11 @@ function onRackSubmit(e) {
 }
 
 async function deleteRack() {
-  const rack = rackById(editingRackId);
+  return deleteRackById(editingRackId);
+}
+
+async function deleteRackById(id) {
+  const rack = rackById(id);
   const n = rack.placements.length;
   const links = linksOf(new Set(rack.placements.map((p) => p.id))).length;
   const cords = cordsOf(new Set([...rack.placements, ...rack.pdus].map((x) => x.id))).length;
@@ -2859,8 +2863,14 @@ async function onPlacementSubmit(e) {
   });
 }
 
+// removePlacement is the placement dialog's Remove button; removePlacementById
+// does the work, so a right-click menu can use it too.
 function removePlacement() {
-  const { rack, p } = locatePlacement(placementId);
+  removePlacementById(placementId);
+}
+
+function removePlacementById(id) {
+  const { rack, p } = locatePlacement(id);
   const links = linksOf(new Set([p.id])).length;
   const cords = cordsOf(new Set([p.id])).length;
   update(() => {
@@ -3472,8 +3482,12 @@ function savePdu(rack, existing, data, plan) {
 }
 
 function deletePdu() {
-  const rack = rackById(pduForm.rackId);
-  const d = rack.pdus.find((x) => x.id === pduForm.pduId);
+  deletePduById(pduForm.rackId, pduForm.pduId);
+}
+
+function deletePduById(rackId, pduId) {
+  const rack = rackById(rackId);
+  const d = rack.pdus.find((x) => x.id === pduId);
   const name = pduName(rack, d);
   const cords = cordsOf(new Set([d.id])).length;
   update(() => {
