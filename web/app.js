@@ -1216,6 +1216,77 @@ function renderPowerReport() {
     el('td', { class: 'pr-note' }, d.assumptions.join('; ')))));
 }
 
+// ---- Quick actions (used by the right-click menus) ----
+// Each is one update() with a toast, so it is one undo step with a readable name.
+
+// duplicateProblem says why a unit can't be duplicated, or ''.
+function duplicateProblem(id) {
+  const { rack, p } = locatePlacement(id);
+  const h = heightOf(p);
+  return validStarts(rack, h).length ? '' : `No free U for a ${h}U unit in ${rack.name}.`;
+}
+
+// duplicatePlacement adds another unit of the same component in the free spot
+// nearest the original, with its label counted up and its power override, but
+// none of its cables.
+function duplicatePlacement(id) {
+  const { rack, p } = locatePlacement(id);
+  const startU = Menu.nearestStart(validStarts(rack, heightOf(p)), p.startU);
+  if (startU === null) return;
+  const label = Menu.copyLabel(p.label, limit('maxLabelLen', 64));
+  const copy = {
+    id: newId('p'), componentId: p.componentId, startU,
+    ...(label && { label }), ...(p.power && { power: structuredClone(p.power) }),
+  };
+  update(() => {
+    rack.placements.push(copy);
+  });
+  toast(`Duplicated ${placementName(p)} at ${where(rack, startU, startU + heightOf(p) - 1)}.`);
+}
+
+// nudgeProblem says why a unit can't move one U up (delta 1) or down (-1), or ''.
+function nudgeProblem(id, delta) {
+  const { rack, p } = locatePlacement(id);
+  const to = p.startU + delta;
+  if (to < 1) return 'Already at the bottom of the rack.';
+  if (to + heightOf(p) - 1 > rack.heightU) return 'Already at the top of the rack.';
+  return fitProblem(rack, heightOf(p), to, p.id);
+}
+
+function nudgePlacement(id, delta) {
+  const { rack, p } = locatePlacement(id);
+  if (!nudgeProblem(id, delta)) movePlacement(id, rack.id, p.startU + delta);
+}
+
+// setPduFeed puts a PDU on feed 'A' or 'B', or on none ('').
+function setPduFeed(rackId, pduId, feed) {
+  const rack = rackById(rackId);
+  const d = rack.pdus.find((x) => x.id === pduId);
+  update(() => {
+    if (feed) d.feed = feed;
+    else delete d.feed;
+  });
+  toast(feed ? `${pduName(rack, d)} is now on feed ${feed}.` : `${pduName(rack, d)} is no longer on a feed.`);
+}
+
+function removeLinksOf(placementId) {
+  const { p } = locatePlacement(placementId);
+  const n = linksOf(new Set([placementId])).length;
+  update((s) => {
+    s.links = s.links.filter((l) => l.a.placementId !== placementId && l.b.placementId !== placementId);
+  });
+  toast(`Removed ${plural(n, 'network link')} from ${placementName(p)}.`);
+}
+
+// unplugCordsOf unplugs every power cord of a unit (its PSUs) or of a PDU (its outlets); ids holds that one ID.
+function unplugCordsOf(ids, name) {
+  const n = cordsOf(ids).length;
+  update((s) => {
+    s.powerLinks = s.powerLinks.filter((w) => !ids.has(w.psu.placementId) && !ids.has(w.outlet.pduId));
+  });
+  toast(`Unplugged ${plural(n, 'power cord')} from ${name}.`);
+}
+
 // ---- DOM helpers ----
 
 const $ = (selector) => document.querySelector(selector);
@@ -1630,6 +1701,8 @@ function emptySlot(rack, u, gridRow) {
     class: 'slot',
     style: { gridColumn: '3', gridRow },
     'aria-label': `Add component to ${rack.name} at U${u}`,
+    'data-rack-id': rack.id,
+    'data-u': String(u),
     onclick: () => openPicker(rack.id, u),
   }, icon('i-plus'), el('span', { class: 'slot-hint' }, `Add at U${u}`));
 }
@@ -1641,6 +1714,7 @@ function mountedUnit(rack, p, rowOf) {
   return el('button', {
     type: 'button',
     class: unitClass(c),
+    'data-placement-id': p.id,
     style: { ...unitColors(c), gridColumn: '3', gridRow: `${rowOf(top)} / span ${top - p.startU + 1}` },
     title: `${placementName(p)} · ${at}\n${specLine(c)}`,
     'aria-label': `${placementName(p)}, ${rack.name} ${at}. Edit placement.`,
@@ -1660,6 +1734,7 @@ function rearUnit(rack, p, rowOf) {
   const [psusLeft, psusRight] = psuPorts(p, c);
   return el('div', {
     class: `${unitClass(c)} unit-rear`,
+    'data-placement-id': p.id,
     role: 'group',
     'aria-label': `${placementName(p)}, ${rack.name} ${at}, rear`,
     title: `${placementName(p)} · ${at}`,
@@ -1793,6 +1868,7 @@ function pduStrip(rack, d) {
     class: ['pdu', d.color && 'pdu-custom', !d.hideNumbers && 'numbered'].filter(Boolean).join(' '),
     role: 'group',
     'data-pdu-id': d.id,
+    'data-rack-id': rack.id,
     'aria-label': `${name}, ${pduSpec(d)}`,
     style: d.color ? { '--pdu-c': d.color, '--pdu-ink-c': inkFor(d.color) } : null,
     onclick: (e) => {
@@ -1992,7 +2068,109 @@ function onContextMenu(e) {
 
 // contextMenuFor works out what menu a right-clicked element gets, most specific first.
 function contextMenuFor(target) {
+  const at = (selector) => target.closest?.(selector);
+  const unit = at('.unit[data-placement-id]');
+  if (unit) return unitMenu(unit.dataset.placementId);
+  const slot = at('.slot[data-rack-id]');
+  if (slot) return slotMenu(slot.dataset.rackId, Number(slot.dataset.u));
+  const pdu = at('.pdu[data-pdu-id]');
+  if (pdu) return pduMenu(pdu.dataset.rackId, pdu.dataset.pduId);
+  const rack = at('.rack-wrap[data-rack-id]');
+  if (rack) return rackMenu(rack.dataset.rackId);
   return null;
+}
+
+// ---- The menus ----
+
+const isBuiltin = (c) => app.meta.presets.some((p) => p.id === c.id);
+
+function unitMenu(id) {
+  const { rack, p } = locatePlacement(id);
+  const c = componentOf(p);
+  const ids = new Set([id]);
+  const links = linksOf(ids).length;
+  const cords = cordsOf(ids).length;
+  const known = c !== UNKNOWN_COMPONENT;
+  return {
+    title: placementName(p),
+    detail: `${p.label ? `${c.name} \u00b7 ` : ''}${where(rack, p.startU, topOf(p))}`,
+    entries: [
+      { label: 'Edit unit\u2026', detail: 'Label, position and connections', run: () => openPlacementDialog(id) },
+      known && (isBuiltin(c)
+        ? { label: 'Duplicate component\u2026', detail: 'Built-in components are read-only', run: () => openComponentDialog('duplicate', c) }
+        : { label: 'Edit component\u2026', detail: c.name, run: () => openComponentDialog('edit', c) }),
+      'sep',
+      { label: 'Duplicate unit', disabled: duplicateProblem(id), run: () => duplicatePlacement(id) },
+      { label: 'Move up 1U', disabled: nudgeProblem(id, 1), run: () => nudgePlacement(id, 1) },
+      { label: 'Move down 1U', disabled: nudgeProblem(id, -1), run: () => nudgePlacement(id, -1) },
+      (links > 0 || cords > 0) && 'sep',
+      links > 0 && { label: `Remove all links (${links})`, run: () => removeLinksOf(id) },
+      cords > 0 && { label: `Unplug all power cords (${cords})`, run: () => unplugCordsOf(ids, placementName(p)) },
+      'sep',
+      { label: 'Power report\u2026', run: () => openPowerReport(rack.id) },
+      'sep',
+      { label: 'Remove from rack', danger: true, run: () => removePlacementById(id) },
+    ],
+  };
+}
+
+function rackMenu(rackId, { title, detail, lead = [], short = false } = {}) {
+  const rack = rackById(rackId);
+  const i = app.state.racks.indexOf(rack);
+  const many = app.state.racks.length > 1;
+  const sideFull = (side) => (pdusOn(rack, side).length >= maxPdusPerSide() ? `The ${side} side already has ${maxPdusPerSide()} PDUs.` : '');
+  const stats = rackStats(rack);
+  return {
+    title: title ?? rack.name,
+    detail: detail ?? `${stats.usedU} of ${rack.heightU}U used`,
+    entries: [
+      ...lead,
+      { label: 'Edit rack\u2026', detail: 'Name and height', run: () => openRackDialog(rack) },
+      !short && { label: 'Duplicate rack', disabled: atRackLimit() ? `A session can have up to ${maxRacks()} racks.` : '', run: () => duplicateRack(rack.id) },
+      !short && many && { label: 'Move left', disabled: i === 0 ? 'This is already the first rack.' : '', run: () => moveRack(rack.id, -1) },
+      !short && many && { label: 'Move right', disabled: i === app.state.racks.length - 1 ? 'This is already the last rack.' : '', run: () => moveRack(rack.id, 1) },
+      'sep',
+      { label: 'Power report\u2026', run: () => openPowerReport(rack.id) },
+      !short && 'sep',
+      !short && { label: 'Add PDU on the left\u2026', disabled: sideFull('left'), run: () => openPduDialog(rack.id, null, 'left') },
+      !short && { label: 'Add PDU on the right\u2026', disabled: sideFull('right'), run: () => openPduDialog(rack.id, null, 'right') },
+      !short && 'sep',
+      !short && { label: 'Delete rack\u2026', danger: true, run: () => deleteRackById(rack.id) },
+    ],
+  };
+}
+
+function slotMenu(rackId, u) {
+  const rack = rackById(rackId);
+  return rackMenu(rackId, {
+    title: `${rack.name}, U${u}`,
+    detail: 'Empty',
+    short: true,
+    lead: [{ label: 'Add component here\u2026', detail: 'Pick from the library', run: () => openPicker(rackId, u) }, 'sep'],
+  });
+}
+
+function pduMenu(rackId, pduId) {
+  const rack = rackById(rackId);
+  const d = rack.pdus.find((x) => x.id === pduId);
+  const cords = cordsOf(new Set([pduId])).length;
+  const full = pdusOn(rack, d.side).length >= maxPdusPerSide();
+  return {
+    title: pduName(rack, d),
+    detail: `${pduSpec(d)}${d.feed ? ` \u00b7 feed ${d.feed}` : ''}`,
+    entries: [
+      { label: 'Edit PDU\u2026', detail: 'Side, outlets and rating', run: () => openPduDialog(rackId, pduId) },
+      'sep',
+      d.feed !== 'A' && { label: 'Set feed A', detail: 'Part of an A/B pair', run: () => setPduFeed(rackId, pduId, 'A') },
+      d.feed !== 'B' && { label: 'Set feed B', detail: 'Part of an A/B pair', run: () => setPduFeed(rackId, pduId, 'B') },
+      d.feed && { label: 'Remove from its feed', run: () => setPduFeed(rackId, pduId, '') },
+      'sep',
+      { label: `Add PDU on the ${d.side}\u2026`, disabled: full ? `The ${d.side} side already has ${maxPdusPerSide()} PDUs.` : '', run: () => openPduDialog(rackId, null, d.side) },
+      cords > 0 && { label: `Unplug all cords (${cords})`, run: () => unplugCordsOf(new Set([pduId]), pduName(rack, d)) },
+      'sep',
+      { label: 'Delete PDU', danger: true, run: () => deletePduById(rackId, pduId) },
+    ],
+  };
 }
 
 // openCableMenu is the menu of a cable (or one of its handles, ports, PSUs or outlets).
