@@ -1382,7 +1382,7 @@ function scrollRackIntoView(id) {
 function render() {
   powerCache = new Map();
   hideCableTip();
-  closeCableMenu();
+  closeContextMenu();
   if ($('#cables-dialog')?.open) renderCablesDialog();
   if ($('#power-dialog')?.open) renderPowerDialog();
   if ($('#power-report')?.open) renderPowerReport();
@@ -1899,55 +1899,119 @@ function clientToWaypoint(x, y) {
 
 const cableItem = (id) => app.state.links.find((l) => l.id === id) ?? app.state.powerLinks.find((w) => w.id === id);
 
-// ---- Cable context menu ----
-// Right-clicking a cable (or one of its handles) opens a menu for it, since its
-// ports are often hidden under the cable itself.
+// ---- Context menus ----
+// One menu for the whole app, opened by right-click (or the ContextMenu key).
+// A spec is { title, detail?, entries }, and an entry is { label, detail?, run,
+// danger?, disabled? } where `disabled` is the reason the item can't be used, or
+// the string 'sep' for a separator. Falsy entries are skipped, so a spec can
+// say `cond && {...}`. contextMenuFor() below decides what each thing offers.
 
-let cableMenu = null;
+let contextMenu = null; // { node, opener }
 
-function closeCableMenu() {
-  cableMenu?.remove();
-  cableMenu = null;
+// closeContextMenu removes the menu. Focus goes back to what opened it when the
+// menu is closed from the keyboard or an item was chosen, not on a click away.
+function closeContextMenu(restoreFocus = false) {
+  if (!contextMenu) return;
+  const { node, opener } = contextMenu;
+  contextMenu = null;
+  node.remove();
+  if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
 }
 
-function openCableMenu(e, id) {
+function openContextMenu(e, { title, detail, entries }) {
   e.preventDefault();
   hideCableTip();
-  closeCableMenu();
+  closeContextMenu();
+  const list = Menu.cleanEntries(entries);
+  if (!list.length) return;
+  const opener = e.target?.closest?.('button, [tabindex]') ?? document.activeElement;
+  const items = [];
+  const itemNode = (entry) => {
+    const off = typeof entry.disabled === 'string' && entry.disabled !== '';
+    const node = el('button', {
+      type: 'button',
+      class: `menu-item${entry.danger ? ' danger' : ''}${off ? ' is-disabled' : ''}`,
+      role: 'menuitem',
+      'aria-disabled': off ? 'true' : null,
+      title: off ? entry.disabled : null,
+      onclick: () => {
+        if (off) return;
+        closeContextMenu(true);
+        entry.run();
+      },
+    }, entry.label, (off || entry.detail) && el('span', { class: 'menu-detail' }, off ? entry.disabled : entry.detail));
+    items.push({ node, off });
+    return node;
+  };
+  const node = el('div', { class: 'menu context-menu', role: 'menu', 'aria-label': title, onkeydown: (ev) => onContextMenuKey(ev, items) },
+    el('div', { class: 'context-menu-title' }, title, detail && el('span', { class: 'menu-detail' }, detail)),
+    el('div', { class: 'menu-sep', role: 'separator' }),
+    ...list.map((entry) => (entry === 'sep' ? el('div', { class: 'menu-sep', role: 'separator' }) : itemNode(entry))));
+  contextMenu = { node, opener };
+  document.body.append(node);
+  // A menu opened from the keyboard has no pointer position: put it under the thing it opened on.
+  const keyboard = e.clientX === 0 && e.clientY === 0 && e.target?.getBoundingClientRect;
+  const anchor = keyboard ? e.target.getBoundingClientRect() : null;
+  const { left, top } = Menu.menuPosition(anchor ? anchor.left : e.clientX, anchor ? anchor.bottom : e.clientY,
+    node.offsetWidth, node.offsetHeight, window.innerWidth, window.innerHeight);
+  node.style.left = `${left}px`;
+  node.style.top = `${top}px`;
+  items[Menu.nextIndex(-1, 'ArrowDown', items.length, items.map((x) => x.off))]?.node.focus();
+}
+
+function onContextMenuKey(ev, items) {
+  if (ev.key === 'Tab') {
+    closeContextMenu();
+    return;
+  }
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeContextMenu(true);
+    return;
+  }
+  const from = items.findIndex((x) => x.node === document.activeElement);
+  const to = Menu.nextIndex(from, ev.key, items.length, items.map((x) => x.off));
+  if (to >= 0 && to !== from) {
+    ev.preventDefault();
+    items[to].node.focus();
+  } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) {
+    ev.preventDefault();
+  }
+}
+
+// onContextMenu is the one listener for right-clicks. Cables and their ports
+// handle their own (and call preventDefault first). The browser's own menu is
+// left for text fields, dialogs, and when Shift is held.
+function onContextMenu(e) {
+  if (e.defaultPrevented || e.shiftKey || drag) return;
+  if (document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select, [contenteditable="true"], dialog')) return;
+  const spec = contextMenuFor(e.target);
+  if (spec) openContextMenu(e, spec);
+}
+
+// contextMenuFor works out what menu a right-clicked element gets, most specific first.
+function contextMenuFor(target) {
+  return null;
+}
+
+// openCableMenu is the menu of a cable (or one of its handles, ports, PSUs or outlets).
+function openCableMenu(e, id) {
   const item = cableItem(id);
   const info = cableInfo(id);
   if (!item || !info) return;
   const isCord = app.state.powerLinks.some((w) => w.id === id);
-  const entries = [
-    ['Cable details\u2026', 'Ends, length and remove', () => (isCord ? openCordDialog(id) : openLinkDialog(id))],
-    item.route
-      ? ['Route automatically', 'Go back to the automatic path', () => setCableRoute(id, false)]
-      : ['Route by hand', 'Move its path with handles', () => { setCableRoute(id, true); selectCable(id); }],
-  ];
-  if (item.route && selectedCable !== id) entries.push(['Edit points', 'Show its handles', () => selectCable(id)]);
-  cableMenu = el('div', { class: 'menu cable-menu', role: 'menu', 'aria-label': 'Cable' },
-    el('div', { class: 'cable-menu-title' }, info.type,
-      el('span', { class: 'menu-detail' }, info.length ? `${info.length.text} \u00b7 ${info.manual ? 'manual' : 'automatic'} route` : 'Length unknown')),
-    el('div', { class: 'menu-sep' }),
-    ...entries.map(([label, detail, run]) => el('button', {
-      type: 'button',
-      class: 'menu-item',
-      role: 'menuitem',
-      onclick: () => { closeCableMenu(); run(); },
-      onkeydown: (ev) => {
-        const items = [...cableMenu.querySelectorAll('.menu-item')];
-        const at = items.indexOf(ev.currentTarget);
-        if (ev.key === 'ArrowDown') items[(at + 1) % items.length].focus();
-        else if (ev.key === 'ArrowUp') items[(at - 1 + items.length) % items.length].focus();
-        else return;
-        ev.preventDefault();
-      },
-    }, label, el('span', { class: 'menu-detail' }, detail))));
-  document.body.append(cableMenu);
-  const { offsetWidth: w, offsetHeight: h } = cableMenu;
-  cableMenu.style.left = `${Math.max(8, Math.min(e.clientX, window.innerWidth - w - 8))}px`;
-  cableMenu.style.top = `${Math.max(8, Math.min(e.clientY, window.innerHeight - h - 8))}px`;
-  cableMenu.querySelector('.menu-item')?.focus();
+  openContextMenu(e, {
+    title: info.type,
+    detail: info.length ? `${info.length.text} \u00b7 ${info.manual ? 'manual' : 'automatic'} route` : 'Length unknown',
+    entries: [
+      { label: 'Cable details\u2026', detail: 'Ends, length and remove', run: () => (isCord ? openCordDialog(id) : openLinkDialog(id)) },
+      item.route
+        ? { label: 'Route automatically', detail: 'Go back to the automatic path', run: () => setCableRoute(id, false) }
+        : { label: 'Route by hand', detail: 'Move its path with handles', run: () => { setCableRoute(id, true); selectCable(id); } },
+      item.route && selectedCable !== id && { label: 'Edit points', detail: 'Show its handles', run: () => selectCable(id) },
+    ],
+  });
 }
 
 function selectCable(id) {
@@ -4347,8 +4411,8 @@ function wireEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (cableMenu) {
-      closeCableMenu();
+    if (contextMenu) {
+      closeContextMenu(true);
       e.preventDefault();
       return;
     }
@@ -4365,7 +4429,7 @@ function wireEvents() {
     }
   });
   document.addEventListener('pointerdown', (e) => {
-    if (cableMenu && !e.target.closest?.('.cable-menu')) closeCableMenu();
+    if (contextMenu && !e.target.closest?.('.context-menu')) closeContextMenu();
     if (selectedCable && !routeDrag && !e.target.closest?.('.cable, .route-handle')) {
       selectedCable = null;
       drawCables();
@@ -4379,8 +4443,9 @@ function wireEvents() {
   document.addEventListener('contextmenu', (e) => {
     if (drag) e.preventDefault();
   });
-  window.addEventListener('blur', closeCableMenu);
-  document.addEventListener('scroll', closeCableMenu, true);
+  document.addEventListener('contextmenu', onContextMenu);
+  window.addEventListener('blur', () => closeContextMenu());
+  document.addEventListener('scroll', () => closeContextMenu(), true);
   // Cables follow their ports, which move when the canvas resizes (rack bays
   // scale with it) or once web fonts settle.
   new ResizeObserver(() => {

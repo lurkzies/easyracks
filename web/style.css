@@ -1068,8 +1068,8 @@ select.input { cursor: pointer; }
 .cables-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .cables-total { margin: 10px 0 0; font-weight: 600; font-size: 13px; }
 
-/* Right-click menu on a cable */
-.cable-menu {
+/* Right-click menus (see openContextMenu) */
+.context-menu {
   position: fixed;
   right: auto;
   z-index: 950;
@@ -1078,8 +1078,12 @@ select.input { cursor: pointer; }
   max-width: min(320px, calc(100vw - 16px));
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
 }
-.cable-menu-title { display: flex; flex-direction: column; padding: 6px 10px; font-weight: 600; font-size: 13px; }
-.cable-menu-title .menu-detail { font-weight: 400; }
+.context-menu-title { display: flex; flex-direction: column; padding: 6px 10px; font-weight: 600; font-size: 13px; }
+.context-menu-title .menu-detail { font-weight: 400; }
+.menu-item.danger { color: var(--danger-text); }
+.menu-item.danger:hover, .menu-item.danger:focus-visible { background: var(--danger-soft); }
+.menu-item.is-disabled { color: var(--text-faint); cursor: not-allowed; }
+.menu-item.is-disabled:hover { background: transparent; }
 
 /* Power settings dialog */
 #power-dialog { width: min(720px, calc(100vw - 32px)); }
