@@ -83,7 +83,6 @@ var (
 	}
 	powerTypes   = []PortOption{{"nameplate", "Nameplate / PSU rating"}, {"datasheet-max", "Datasheet maximum"}, {"typical", "Measured / datasheet typical"}}
 	powerSources = []PortOption{{"measured", "Measured"}, {"datasheet", "Datasheet"}}
-	psuModes     = []PortOption{{"single", "Single PSU"}, {"1+1", "1+1 redundant"}, {"N+N", "N+N redundant"}, {"N+1", "N+1 redundant"}}
 )
 
 // PowerSpec describes how a component's PowerW should be read. Every field is
@@ -94,7 +93,6 @@ type PowerSpec struct {
 	Type          string   `json:"type,omitempty"`          // see powerTypes; empty means nameplate
 	TypicalW      float64  `json:"typicalW,omitempty"`      // measured or datasheet typical draw, 0 if not given
 	TypicalSource string   `json:"typicalSource,omitempty"` // see powerSources; empty means datasheet
-	PSUMode       string   `json:"psuMode,omitempty"`       // see psuModes
 	PF            float64  `json:"pf,omitempty"`            // power factor, 0 if not given
 	PoE           *PoESpec `json:"poe,omitempty"`           // poe-switch class only
 }

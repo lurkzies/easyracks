@@ -144,7 +144,7 @@ const Geometry = (() => {
   }
 
   return {
-    U_MM, RACK_W_MM, PDU_W_MM, CHANNEL_MM, TRAY_MM,
+    U_MM, RACK_W_MM,
     portPoint, psuPoint, outletPoint, layout, autoRoute, toFloor, fromFloor, routeLength, cableLength, formatLength,
   };
 })();

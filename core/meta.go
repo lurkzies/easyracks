@@ -18,10 +18,9 @@ type Meta struct {
 
 // PowerChoices lists the values the power fields can take.
 type PowerChoices struct {
-	Classes  []PortOption `json:"classes"`
-	Types    []PortOption `json:"types"`
-	Sources  []PortOption `json:"sources"`
-	PSUModes []PortOption `json:"psuModes"`
+	Classes []PortOption `json:"classes"`
+	Types   []PortOption `json:"types"`
+	Sources []PortOption `json:"sources"`
 }
 
 // PortChoices lists the values a port group's fields can take.
@@ -53,7 +52,7 @@ func NewMeta(presets *Presets) Meta {
 		Categories: categories,
 		Ports:      PortChoices{portRoles, oobTypes, portSpeeds, portMedia},
 		Presets:    presets.List,
-		Power:      PowerChoices{powerClasses, powerTypes, powerSources, psuModes},
+		Power:      PowerChoices{powerClasses, powerTypes, powerSources},
 	}
 }
 

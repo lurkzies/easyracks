@@ -146,10 +146,6 @@ const Power = (() => {
     return watts / ((threePhase ? Math.sqrt(3) : 1) * voltageV * pf);
   }
 
-  // deltaLegAmps is the line current of a 208 V delta bank loaded between two
-  // pairs of legs: I_A = sqrt(I_AB^2 + I_CA^2 + I_AB x I_CA).
-  const deltaLegAmps = (iAB, iCA) => Math.sqrt(iAB * iAB + iCA * iCA + iAB * iCA);
-
   // ---- Cords and failover ----
 
   // cordShares splits a device's load over its cords: the cords that are still
@@ -296,12 +292,10 @@ const Power = (() => {
   function deviceFromComponent(c, placementPower) {
     const p = c?.power ?? {};
     const o = placementPower ?? {};
-    const psuTotal = Math.max(0, c?.psus ?? 0) + Math.max(0, c?.psusC19 ?? 0);
     const device = {
       cls: p.class || defaultClass(c?.category),
       enteredW: c?.powerW,
       enteredType: p.type || 'nameplate',
-      psuMode: p.psuMode || (psuTotal > 1 ? '1+1' : 'single'),
     };
     if (p.typicalW > 0) device.typicalW = p.typicalW;
     if (p.typicalSource) device.typicalSource = p.typicalSource;
@@ -461,8 +455,6 @@ const Power = (() => {
       out.typicalW = s.typicalW;
       if (s.typicalSource) out.typicalSource = s.typicalSource;
     }
-    const psuTotal = Math.max(0, comp?.psus ?? 0) + Math.max(0, comp?.psusC19 ?? 0);
-    if (s.psuMode && s.psuMode !== (psuTotal > 1 ? '1+1' : 'single')) out.psuMode = s.psuMode;
     if (s.pf > 0) out.pf = s.pf;
     if ((s.class || defaultCls) === 'poe-switch' && s.poe && s.poe.budgetW > 0) {
       out.poe = { budgetW: s.poe.budgetW };
@@ -471,7 +463,7 @@ const Power = (() => {
     return Object.keys(out).length ? out : null;
   }
 
-  const CONFIDENCE_LABELS = { measured: 'Measured', datasheet: 'Datasheet', derated: 'Derated' };
+  const CONFIDENCE_LABELS = { measured: 'Measured', datasheet: 'Datasheet', derated: 'Derated', 'n/a': 'Passive' };
 
   // describeResult is the one-line summary of a deviceWatts result.
   function describeResult(r) {
@@ -503,7 +495,7 @@ const Power = (() => {
     return null;
   }
 
-  return { DEFAULT_SETTINGS, formatW, formatAmps, formatPct, scenarioLabel, statusLabel, headline, legacyNote, worstStatus, specProblem, compactSpec, describeResult, buildRackInput, sanitizeSettings, settingsProblem, CLASSES, PHASES, defaultClass, deviceFromComponent, deviceWatts, amps, deltaLegAmps, cordShares, statusOf, analyzeRack };
+  return { DEFAULT_SETTINGS, formatW, formatAmps, formatPct, scenarioLabel, statusLabel, headline, legacyNote, worstStatus, specProblem, compactSpec, describeResult, CONFIDENCE_LABELS, buildRackInput, sanitizeSettings, settingsProblem, defaultClass, deviceFromComponent, deviceWatts, amps, cordShares, statusOf, analyzeRack };
 })();
 
 if (typeof module !== 'undefined') module.exports = Power;

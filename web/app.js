@@ -13,7 +13,7 @@ const MAX_SLACK_MM = 5000; // as in the Go limits
 const MAX_RACK_GAP_MM = 50000
 
 const app = {
-  meta: { version: FORMAT_VERSION, edition: '', limits: {}, categories: [], presets: [] }, // from GET /api/meta
+  meta: { version: FORMAT_VERSION, limits: {}, categories: [], presets: [] }, // from GET /api/meta
   metaLoaded: false,
   state: emptyState(),
   // How racks are drawn ('front' or 'rear') and which cables show in the rear view.
@@ -706,7 +706,6 @@ function hideCableTip() {
 
 // Network cables are all one neutral color; only power cords are colored (by their PDU).
 const NETWORK_CABLE_COLOR = '#e2e8f0';
-const cableColor = () => NETWORK_CABLE_COLOR;
 
 // ---- PDUs ----
 // Vertical (0U) power strips on either side of a rack, as seen from the rear:
@@ -985,9 +984,7 @@ function resetPowerSettings() {
 // What the form shows: the wattage, how to read it, and a live W_max / W_typ.
 // Only what differs from the defaults is stored (see Power.compactSpec).
 
-const powerChoices = () => app.meta.power ?? { classes: [], types: [], sources: [], psuModes: [] };
-const psuTotalOnForm = () => (Number($('#comp-psus').value) || 0) + (Number($('#comp-psus-c19').value) || 0);
-const defaultPsuMode = () => (psuTotalOnForm() > 1 ? '1+1' : 'single');
+const powerChoices = () => app.meta.power ?? { classes: [], types: [], sources: [] };
 
 function fillOptions(select, options) {
   select.replaceChildren(...options.map((o) => el('option', { value: o.id }, o.label)));
@@ -999,14 +996,11 @@ function fillPowerForm(c) {
   fillOptions($('#comp-ptype'), choices.types);
   fillOptions($('#comp-pclass'), choices.classes);
   fillOptions($('#comp-psource'), choices.sources);
-  fillOptions($('#comp-pmode'), choices.psuModes);
   componentForm.classTouched = !!p.class;
-  componentForm.modeTouched = !!p.psuMode;
   $('#comp-ptype').value = p.type ?? 'nameplate';
   $('#comp-pclass').value = p.class ?? Power.defaultClass(c.category);
   $('#comp-ptypical').value = p.typicalW ?? '';
   $('#comp-psource').value = p.typicalSource ?? 'datasheet';
-  $('#comp-pmode').value = p.psuMode ?? ((c.psus ?? 0) + (c19Psus(c)) > 1 ? '1+1' : 'single');
   $('#comp-ppf').value = p.pf ?? '';
   $('#comp-poe-budget').value = p.poe?.budgetW ?? '';
   $('#comp-poe-expected').value = p.poe?.expectedPdW ?? '';
@@ -1032,7 +1026,6 @@ function readPowerSpec() {
     type: $('#comp-ptype').value,
     typicalW: optionalNumber('#comp-ptypical'),
     typicalSource: $('#comp-psource').value,
-    psuMode: $('#comp-pmode').value,
     pf: optionalNumber('#comp-ppf'),
     poe: poeOn ? {
       budgetW: Number($('#comp-poe-budget').value),
@@ -1060,10 +1053,9 @@ function readPowerForm() {
 // switches, passive gear is locked at 0 W, and the result line is current.
 function syncPowerForm() {
   if (!componentForm.classTouched) $('#comp-pclass').value = Power.defaultClass($('#comp-category').value);
-  if (!componentForm.modeTouched) $('#comp-pmode').value = defaultPsuMode();
   const passive = powerFormLocked();
   $('#comp-poe').hidden = $('#comp-pclass').value !== 'poe-switch';
-  for (const id of ['comp-ptype', 'comp-ptypical', 'comp-psource', 'comp-pmode', 'comp-ppf', 'comp-power']) $(`#${id}`).disabled = passive;
+  for (const id of ['comp-ptype', 'comp-ptypical', 'comp-psource', 'comp-ppf', 'comp-power']) $(`#${id}`).disabled = passive;
   if (passive) $('#comp-power').value = 0;
   updatePowerResult();
 }
@@ -1093,7 +1085,6 @@ function readComponentFormSafe() {
 
 function onPowerFormInput(e) {
   if (e.target.id === 'comp-pclass') componentForm.classTouched = true;
-  if (e.target.id === 'comp-pmode') componentForm.modeTouched = true;
   syncPowerForm();
 }
 
@@ -1212,7 +1203,7 @@ function renderPowerReport() {
     el('td', {}, names.get(d.id) ?? d.id),
     el('td', { class: 'num' }, Power.formatW(d.wMax)),
     el('td', { class: 'num' }, Power.formatW(d.wTyp)),
-    el('td', {}, ({ measured: 'Measured', datasheet: 'Datasheet', derated: 'Derated', 'n/a': 'Passive' })[d.confidence] ?? d.confidence),
+    el('td', {}, Power.CONFIDENCE_LABELS[d.confidence] ?? d.confidence),
     el('td', { class: 'pr-note' }, d.assumptions.join('; ')))));
 }
 
@@ -2468,7 +2459,7 @@ function drawCables() {
     svg.append(g);
   };
   const at = (attr, key) => pointOf(`[${attr}="${CSS.escape(key)}"]`);
-  for (const l of links) cable(l, at('data-end', endKey(l.a)), at('data-end', endKey(l.b)), cableColor(l.id), 'network');
+  for (const l of links) cable(l, at('data-end', endKey(l.a)), at('data-end', endKey(l.b)), NETWORK_CABLE_COLOR, 'network');
   for (const w of cords) cable(w, at('data-psu', psuKey(w.psu)), at('data-outlet', outletKey(w.outlet)), cordColor(w), 'power');
   svg.append(...handles); // above every cable
   row.append(svg);
@@ -2748,7 +2739,7 @@ function moveRack(id, delta) {
 // ports holds the port group rows being edited. When editing, each row that
 // was already there remembers where its ports started (from) and how many
 // there were (was), so links can follow their ports when groups change.
-const componentForm = { mode: 'create', id: null, colorTouched: false, ports: [], classTouched: false, modeTouched: false };
+const componentForm = { mode: 'create', id: null, colorTouched: false, ports: [], classTouched: false };
 
 const NEW_COMPONENT = {
   name: '', category: 'server', heightU: 1, nics: 2, psus: 2, psusC19: 0, powerW: 0,
@@ -3296,7 +3287,7 @@ function openLinkDialog(id) {
     const kind = portKind(portSpecs(c)[e.port] ?? {});
     return [`${placementName(p)} · ${portName(c, e.port)}`, [`${rack.name}, ${uRange(p.startU, topOf(p))}`, kind].filter(Boolean).join(' · ')];
   };
-  showLinkDialog('Network link', cableColor(id), [describe(link.a), describe(link.b)], () => {
+  showLinkDialog('Network link', NETWORK_CABLE_COLOR, [describe(link.a), describe(link.b)], () => {
     update((s) => {
       s.links = s.links.filter((l) => l.id !== id);
     });
@@ -4078,7 +4069,7 @@ function activateWire() {
     }
   }
   const color = !w.item ? (w.fixed.type === 'port' ? NETWORK_CABLE_COLOR : DEFAULT_CORD_COLOR)
-    : w.fixed.type === 'port' ? cableColor(w.item.id) : cordColor(w.item);
+    : w.fixed.type === 'port' ? NETWORK_CABLE_COLOR : cordColor(w.item);
   w.casing = svgEl('path', { class: 'wire-casing' });
   w.core = svgEl('path', { class: 'wire-core' });
   w.layer = svgEl('svg', { class: 'wire-layer', 'aria-hidden': 'true', style: `--cable: ${color}` }, w.casing, w.core);

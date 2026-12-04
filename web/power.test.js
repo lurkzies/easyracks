@@ -25,15 +25,6 @@ test('the PoE switch matches the spec to a tenth of a watt', () => {
   near(r.wTyp, 425.7, 0.1);
 });
 
-test('redundant PSUs use one PSU rating and are never multiplied by the PSU count', () => {
-  const one = P.deviceWatts({ cls: 'server', enteredW: 750, enteredType: 'nameplate', psuMode: 'single' }, settings);
-  for (const psuMode of ['1+1', 'N+N', 'N+1']) {
-    const r = P.deviceWatts({ cls: 'server', enteredW: 750, enteredType: 'nameplate', psuMode, psuCount: 4 }, settings);
-    assert.equal(r.wMax, one.wMax, psuMode);
-    assert.equal(r.wMax, 750);
-  }
-});
-
 test('passive devices are 0 W whatever was entered', () => {
   const r = P.deviceWatts({ cls: 'passive', enteredW: 500, enteredType: 'nameplate', typicalW: 200 }, settings);
   assert.deepEqual([r.wMax, r.wTyp, r.confidence, r.source], [0, 0, 'n/a', 'passive']);
@@ -152,15 +143,6 @@ test('amps: single-phase and balanced three-phase', () => {
   assert.equal(P.amps(0, { voltageV: 208, phase: 'single', pf: 0.95 }), 0);
   assert.equal(P.amps(100, { voltageV: 0, phase: 'single', pf: 0.95 }), 0, 'no voltage is not a division by zero');
   assert.equal(P.amps(100, { voltageV: 208, phase: 'single', pf: 0 }), 0, 'no power factor is not a division by zero');
-});
-
-test('amps: the delta bank formula', () => {
-  // Balanced legs: the line current is sqrt(3) times a leg.
-  near(P.deltaLegAmps(10, 10), 10 * Math.sqrt(3), 1e-9);
-  // One loaded leg: the line current is just that leg.
-  near(P.deltaLegAmps(12, 0), 12, 1e-9);
-  near(P.deltaLegAmps(0, 7), 7, 1e-9);
-  near(P.deltaLegAmps(6, 8), Math.sqrt(36 + 64 + 48), 1e-9);
 });
 
 test('cord shares: the surviving cords split the load equally', () => {
@@ -338,16 +320,13 @@ const defs = new Map([...presets, ...legacy.components].map((c) => [c.id, c]));
 
 test('deviceFromComponent: a component with only a wattage is a nameplate figure of its category class', () => {
   const d = P.deviceFromComponent({ category: 'server', powerW: 800, psus: 2, psusC19: 0 });
-  assert.deepEqual([d.cls, d.enteredW, d.enteredType, d.psuMode], ['server', 800, 'nameplate', '1+1']);
-  assert.equal(P.deviceFromComponent({ category: 'switch', powerW: 50, psus: 1 }).psuMode, 'single');
-  assert.equal(P.deviceFromComponent({ category: 'switch', powerW: 50, psus: 0, psusC19: 1 }).psuMode, 'single');
-  assert.equal(P.deviceFromComponent({ category: 'switch', powerW: 50, psus: 1, psusC19: 1 }).psuMode, '1+1');
+  assert.deepEqual([d.cls, d.enteredW, d.enteredType], ['server', 800, 'nameplate']);
 });
 
 test('deviceFromComponent: stored power details win, and a placement can override the typical', () => {
-  const c = { category: 'other', powerW: 674, psus: 2, power: { class: 'storage', type: 'datasheet-max', typicalW: 501, typicalSource: 'datasheet', psuMode: 'N+N', pf: 0.9 } };
+  const c = { category: 'other', powerW: 674, psus: 2, power: { class: 'storage', type: 'datasheet-max', typicalW: 501, typicalSource: 'datasheet', pf: 0.9 } };
   const d = P.deviceFromComponent(c);
-  assert.deepEqual([d.cls, d.enteredType, d.typicalW, d.typicalSource, d.psuMode, d.pf], ['storage', 'datasheet-max', 501, 'datasheet', 'N+N', 0.9]);
+  assert.deepEqual([d.cls, d.enteredType, d.typicalW, d.typicalSource, d.pf], ['storage', 'datasheet-max', 501, 'datasheet', 0.9]);
   const o = P.deviceFromComponent(c, { typicalW: 480, typicalSource: 'measured' });
   assert.deepEqual([o.typicalW, o.typicalSource], [480, 'measured']);
   const poe = P.deviceFromComponent({ category: 'switch', powerW: 0, power: { class: 'poe-switch', poe: { budgetW: 400, baseMaxW: 100, baseTypW: 90, expectedPdW: 200 } } }, { expectedPdW: 100 });
@@ -465,7 +444,7 @@ function fixtureState() {
   fixture.devices.forEach((d, i) => {
     const c = {
       id: `c_${d.id}`, name: d.id, category: d.cls === 'passive' ? 'patch-panel' : 'other', powerW: d.enteredW ?? 0, psus: Math.max(1, d.cords.length), psusC19: 0,
-      power: { class: d.cls, type: d.enteredType, typicalW: d.typicalW, typicalSource: d.typicalSource, psuMode: d.psuMode, poe: d.poe },
+      power: { class: d.cls, type: d.enteredType, typicalW: d.typicalW, typicalSource: d.typicalSource, poe: d.poe },
     };
     components.push(c);
     placements.push({ id: d.id, componentId: c.id, startU: i + 1 });
@@ -560,7 +539,7 @@ test('cross-rack cords: a device plugged into another rack\'s PDU loads that PDU
 test('specProblem: a message for the first bad field of a component power object, or null', () => {
   assert.equal(P.specProblem(null), null);
   assert.equal(P.specProblem({}), null);
-  assert.equal(P.specProblem({ class: 'server', type: 'typical', typicalW: 500, typicalSource: 'measured', psuMode: '1+1', pf: 0.95 }), null);
+  assert.equal(P.specProblem({ class: 'server', type: 'typical', typicalW: 500, typicalSource: 'measured', pf: 0.95 }), null);
   assert.match(P.specProblem({ typicalW: -1 }), /typical/i);
   assert.match(P.specProblem({ typicalW: 200000 }), /typical/i);
   assert.match(P.specProblem({ pf: 1.5 }), /power factor/i);
@@ -575,13 +554,11 @@ test('specProblem: a message for the first bad field of a component power object
 test('compactSpec drops everything that is just the default, so stored data stays minimal', () => {
   const comp = { category: 'server', psus: 2, psusC19: 0 };
   // everything at its default: nothing to store
-  assert.equal(P.compactSpec({ class: 'server', type: 'nameplate', psuMode: '1+1' }, comp), null);
+  assert.equal(P.compactSpec({ class: 'server', type: 'nameplate' }, comp), null);
   // a class that differs from the category's default is kept
-  assert.deepEqual(P.compactSpec({ class: 'storage', type: 'nameplate', psuMode: '1+1' }, comp), { class: 'storage' });
-  assert.deepEqual(P.compactSpec({ class: 'server', type: 'datasheet-max', psuMode: 'N+N', typicalW: 501, typicalSource: 'measured', pf: 0.9 }, comp),
-    { type: 'datasheet-max', typicalW: 501, typicalSource: 'measured', psuMode: 'N+N', pf: 0.9 });
-  // single-PSU component: 'single' is its default
-  assert.equal(P.compactSpec({ psuMode: 'single' }, { category: 'other', psus: 1, psusC19: 0 }), null);
+  assert.deepEqual(P.compactSpec({ class: 'storage', type: 'nameplate' }, comp), { class: 'storage' });
+  assert.deepEqual(P.compactSpec({ class: 'server', type: 'datasheet-max', typicalW: 501, typicalSource: 'measured', pf: 0.9 }, comp),
+    { type: 'datasheet-max', typicalW: 501, typicalSource: 'measured', pf: 0.9 });
   // a typical source with no typical value is meaningless
   assert.equal(P.compactSpec({ typicalSource: 'measured' }, comp), null);
   // poe is kept only for the poe-switch class, and zero expected PD load survives

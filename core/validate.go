@@ -263,7 +263,6 @@ func (v *validator) powerSpec(path string, p *PowerSpec) {
 	v.option(path+".power.class", "class", p.Class, powerClasses)
 	v.option(path+".power.type", "type", p.Type, powerTypes)
 	v.option(path+".power.typicalSource", "source", p.TypicalSource, powerSources)
-	v.option(path+".power.psuMode", "mode", p.PSUMode, psuModes)
 	v.watts(path, "power.typicalW", p.TypicalW)
 	if p.PF != 0 && !(p.PF > 0 && p.PF <= 1) {
 		v.addf(path, "power.pf must be above 0 and at most 1 (got %v)", p.PF)
@@ -772,10 +771,6 @@ func normalizePower(p *PowerSpec) *PowerSpec {
 	c := *p
 	lower := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 	c.Class, c.Type, c.TypicalSource = lower(c.Class), lower(c.Type), lower(c.TypicalSource)
-	c.PSUMode = strings.ToUpper(strings.TrimSpace(c.PSUMode))
-	if c.PSUMode == "SINGLE" {
-		c.PSUMode = "single"
-	}
 	if c.PoE != nil {
 		poe := *c.PoE
 		c.PoE = &poe

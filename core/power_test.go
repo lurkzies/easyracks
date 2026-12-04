@@ -36,7 +36,7 @@ func TestPowerSpecValidation(t *testing.T) {
 	}{
 		{"no power object is fine", func(*File) {}, ""},
 		{"empty power object is fine", withPower(&PowerSpec{}), ""},
-		{"full spec", withPower(&PowerSpec{Class: "storage", Type: "datasheet-max", TypicalW: 501, TypicalSource: "datasheet", PSUMode: "1+1", PF: 0.95}), ""},
+		{"full spec", withPower(&PowerSpec{Class: "storage", Type: "datasheet-max", TypicalW: 501, TypicalSource: "datasheet", PF: 0.95}), ""},
 		{"poe switch", withPower(&PowerSpec{Class: "poe-switch", PoE: poe}), ""},
 		{"poe with no expected PD load", withPower(&PowerSpec{Class: "poe-switch", PoE: &PoESpec{BudgetW: 400}}), ""},
 		{"poe on a server", withPower(&PowerSpec{Class: "server", PoE: poe}), "poe: only the poe-switch class has PoE details"},
@@ -44,8 +44,6 @@ func TestPowerSpecValidation(t *testing.T) {
 		{"unknown class", withPower(&PowerSpec{Class: "toaster"}), `power.class: unknown class "toaster"`},
 		{"unknown type", withPower(&PowerSpec{Type: "guess"}), `power.type: unknown type "guess"`},
 		{"unknown source", withPower(&PowerSpec{TypicalSource: "rumour"}), `power.typicalSource: unknown source "rumour"`},
-		{"unknown PSU mode", withPower(&PowerSpec{PSUMode: "2+2"}), `power.psuMode: unknown mode "2+2"`},
-		{"all PSU modes", withPower(&PowerSpec{PSUMode: "N+1"}), ""},
 		{"negative typical", withPower(&PowerSpec{TypicalW: -1}), "power.typicalW must be between 0 and 100000"},
 		{"huge typical", withPower(&PowerSpec{TypicalW: MaxPowerW + 1}), "power.typicalW must be between 0 and 100000"},
 		{"power factor zero is 'not given'", withPower(&PowerSpec{PF: 0}), ""},
@@ -82,13 +80,13 @@ func TestPowerSpecValidation(t *testing.T) {
 
 func TestNormalizePowerTrimsAndLowercasesButAddsNoDefaults(t *testing.T) {
 	f := session([]Component{server()}, rack("r1", "Rack A", Placement{ID: "p1", ComponentID: "c1", StartU: 1}))
-	f.Components[0].Power = &PowerSpec{Class: " Server ", Type: "Datasheet-Max", PSUMode: " 1+1", TypicalSource: "Measured"}
+	f.Components[0].Power = &PowerSpec{Class: " Server ", Type: "Datasheet-Max", TypicalSource: "Measured"}
 	f.Racks[0].Placements[0].Power = &PlacementPower{TypicalSource: " MEASURED "}
 	norm, errs := Validate(f, testPresets(t))
 	if len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
-	want := PowerSpec{Class: "server", Type: "datasheet-max", PSUMode: "1+1", TypicalSource: "measured"}
+	want := PowerSpec{Class: "server", Type: "datasheet-max", TypicalSource: "measured"}
 	if got := *norm.Components[0].Power; !reflect.DeepEqual(got, want) {
 		t.Errorf("power = %+v, want %+v", got, want)
 	}
@@ -229,13 +227,12 @@ func TestMetaListsThePowerChoices(t *testing.T) {
 		return strings.Join(s, ",")
 	}
 	for name, got := range map[string]string{
-		"classes": ids(m.Power.Classes), "types": ids(m.Power.Types), "sources": ids(m.Power.Sources), "psuModes": ids(m.Power.PSUModes),
+		"classes": ids(m.Power.Classes), "types": ids(m.Power.Types), "sources": ids(m.Power.Sources),
 	} {
 		want := map[string]string{
-			"classes":  "server,switch,poe-switch,firewall,storage,passive,other",
-			"types":    "nameplate,datasheet-max,typical",
-			"sources":  "measured,datasheet",
-			"psuModes": "single,1+1,N+N,N+1",
+			"classes": "server,switch,poe-switch,firewall,storage,passive,other",
+			"types":   "nameplate,datasheet-max,typical",
+			"sources": "measured,datasheet",
 		}[name]
 		if got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
