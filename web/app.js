@@ -1216,6 +1216,98 @@ function renderPowerReport() {
     el('td', { class: 'pr-note' }, d.assumptions.join('; ')))));
 }
 
+// Free ports, PSUs and outlets (linked ones show their cable's menu instead).
+// They start, or finish, the same click-to-connect flow as a left-click.
+
+function portMenu(button) {
+  const key = button.dataset.end;
+  const end = { placementId: key.slice(0, key.lastIndexOf('#')), port: Number(key.slice(key.lastIndexOf('#') + 1)) };
+  const { p } = locatePlacement(end.placementId);
+  const c = componentOf(p);
+  const pick = !linking
+    ? { label: 'Link to another port\u2026', detail: 'Then click the other end', run: () => onPortClick(end) }
+    : sameEnd(linking, end)
+      ? { label: 'Cancel linking', run: () => onPortClick(end) }
+      : { label: 'Link here', detail: `from ${endName(linking)}`, run: () => onPortClick(end) };
+  return {
+    title: `${placementName(p)} ${portName(c, end.port)}`,
+    detail: portKind(portSpecs(c)[end.port] ?? {}) || 'Free',
+    entries: [pick, 'sep', { label: 'Edit unit and connections\u2026', run: () => openPlacementDialog(end.placementId) }],
+  };
+}
+
+function psuMenu(button) {
+  const [placementId, kind, index] = button.dataset.psu.split('#');
+  const ref = { placementId, kind, index: Number(index) };
+  const { p } = locatePlacement(placementId);
+  const same = powering?.psu && psuKey(powering.psu) === psuKey(ref);
+  const pick = powering?.outlet
+    ? { label: 'Plug in here', detail: `into ${outletName(powering.outlet)}`, run: () => onPsuClick(ref) }
+    : same
+      ? { label: 'Cancel plugging in', run: () => onPsuClick(ref) }
+      : { label: 'Plug into an outlet\u2026', detail: 'Then click an outlet of the same type', run: () => onPsuClick(ref) };
+  return {
+    title: `${placementName(p)} ${kind.toUpperCase()} PSU ${ref.index}`,
+    detail: 'Unplugged',
+    entries: [pick, 'sep', { label: 'Edit unit and connections\u2026', run: () => openPlacementDialog(placementId) }],
+  };
+}
+
+function outletMenu(button) {
+  const pdu = button.closest('.pdu[data-pdu-id]');
+  const rack = rackById(pdu.dataset.rackId);
+  const d = rack.pdus.find((x) => x.id === pdu.dataset.pduId);
+  const index = Number(button.dataset.outlet.slice(button.dataset.outlet.lastIndexOf('#') + 1));
+  const ref = { pduId: d.id, index };
+  const same = powering?.outlet && outletKey(powering.outlet) === outletKey(ref);
+  const pick = powering?.psu
+    ? { label: 'Plug in here', detail: `${psuName(powering.psu)}`, run: () => onOutletClick(ref) }
+    : same
+      ? { label: 'Cancel plugging in', run: () => onOutletClick(ref) }
+      : { label: 'Plug in a PSU\u2026', detail: 'Then click a PSU of the same type', run: () => onOutletClick(ref) };
+  return {
+    title: `${pduName(rack, d)} outlet ${outletNumber(d, index)}`,
+    detail: `${(button.dataset.kind ?? '').toUpperCase()} \u00b7 free`,
+    entries: [pick, 'sep', { label: 'Edit PDU\u2026', run: () => openPduDialog(rack.id, d.id) }],
+  };
+}
+
+function libraryMenu(componentId) {
+  const c = findComponent(componentId);
+  const placed = placementsOf(componentId).length;
+  const readOnly = isBuiltin(c) ? 'Built-in components are read-only.' : '';
+  return {
+    title: c.name,
+    detail: `${specLine(c)}${placed ? ` \u00b7 ${placed} placed` : ''}`,
+    entries: [
+      { label: 'Edit\u2026', disabled: readOnly, run: () => openComponentDialog('edit', c) },
+      { label: 'Duplicate\u2026', detail: 'Make an editable copy', run: () => openComponentDialog('duplicate', c) },
+      'sep',
+      { label: 'Delete\u2026', danger: true, disabled: readOnly, run: () => deleteComponent(componentId) },
+    ],
+  };
+}
+
+function canvasMenu() {
+  const rear = isRear();
+  return {
+    title: 'Rack Planner',
+    detail: plural(app.state.racks.length, 'rack'),
+    entries: [
+      { label: 'Create rack\u2026', disabled: atRackLimit() ? `A session can have up to ${maxRacks()} racks.` : '', run: () => openRackDialog() },
+      { label: 'Create component\u2026', run: () => openComponentDialog('create') },
+      'sep',
+      hasRacks() && { label: rear ? 'Show front view' : 'Show rear view', run: () => setView({ side: rear ? 'front' : 'rear' }) },
+      hasRacks() && 'sep',
+      { label: 'Undo', disabled: canUndo() ? '' : 'Nothing to undo.', run: undo },
+      { label: 'Redo', disabled: undoHistory.redo.length ? '' : 'Nothing to redo.', run: redo },
+      'sep',
+      { label: 'Cable Lengths\u2026', run: openCablesDialog },
+      { label: 'Power Settings\u2026', run: openPowerDialog },
+    ],
+  };
+}
+
 // ---- Quick actions (used by the right-click menus) ----
 // Each is one update() with a toast, so it is one undo step with a readable name.
 
@@ -1528,6 +1620,7 @@ function libraryItem(c, builtin) {
     ];
   return el('li', {
     class: 'lib-item',
+    'data-component-id': c.id,
     'data-drag': hasRacks(),
     onpointerdown: (e) => {
       if (!e.target.closest('.icon-btn')) beginPress(e, { componentId: c.id, placementId: null, rackId: null });
@@ -2069,6 +2162,14 @@ function onContextMenu(e) {
 // contextMenuFor works out what menu a right-clicked element gets, most specific first.
 function contextMenuFor(target) {
   const at = (selector) => target.closest?.(selector);
+  const port = at('button.port[data-end]');
+  if (port) return portMenu(port);
+  const psu = at('button.psu-port[data-psu]');
+  if (psu) return psuMenu(psu);
+  const outlet = at('button.outlet[data-outlet]');
+  if (outlet) return outletMenu(outlet);
+  const item = at('.lib-item[data-component-id]');
+  if (item) return libraryMenu(item.dataset.componentId);
   const unit = at('.unit[data-placement-id]');
   if (unit) return unitMenu(unit.dataset.placementId);
   const slot = at('.slot[data-rack-id]');
@@ -2077,6 +2178,7 @@ function contextMenuFor(target) {
   if (pdu) return pduMenu(pdu.dataset.rackId, pdu.dataset.pduId);
   const rack = at('.rack-wrap[data-rack-id]');
   if (rack) return rackMenu(rack.dataset.rackId);
+  if (at('#canvas')) return canvasMenu();
   return null;
 }
 
