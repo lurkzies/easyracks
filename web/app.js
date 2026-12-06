@@ -1,6 +1,6 @@
 'use strict';
 
-// Rack Planner frontend. All working state lives in app.state, is saved to
+// EasyRacks frontend. All working state lives in app.state, is saved to
 // localStorage after every change, and the UI is re-rendered from it.
 //
 // One file, no build step; the pure logic lives in geometry.js, power.js and
@@ -1294,7 +1294,7 @@ function libraryMenu(componentId) {
 function canvasMenu() {
   const rear = isRear();
   return {
-    title: 'Rack Planner',
+    title: 'EasyRacks',
     detail: plural(app.state.racks.length, 'rack'),
     entries: [
       { label: 'Create rack\u2026', disabled: atRackLimit() ? `A session can have up to ${maxRacks()} racks.` : '', run: () => openRackDialog() },
@@ -4438,7 +4438,7 @@ async function exportScope(scope, rackId = null) {
       return;
     }
     const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1]
-      ?? `rack-planner-${scope}.json`;
+      ?? `easyracks-${scope}.json`;
     downloadBlob(await res.blob(), name);
     toast(`Exported ${name}.`);
   } catch (err) {
@@ -4625,7 +4625,7 @@ function wireEvents() {
   $('#cables-slack').addEventListener('input', (e) => onCableSetting(e.target, 'slackMm', MAX_SLACK_MM, 'Slack'));
   $('#cables-gap').addEventListener('input', (e) => onCableSetting(e.target, 'rackGapMm', MAX_RACK_GAP_MM, 'The gap between racks'));
   $('#cables-csv').addEventListener('click', () => {
-    downloadBlob(new Blob([cablesCsv(cableRows())], { type: 'text/csv' }), `rack-planner-cables-${new Date().toISOString().slice(0, 10)}.csv`);
+    downloadBlob(new Blob([cablesCsv(cableRows())], { type: 'text/csv' }), `easyracks-cables-${new Date().toISOString().slice(0, 10)}.csv`);
   });
   $('#btn-create-component').addEventListener('click', () => openComponentDialog());
   $('#btn-clear').addEventListener('click', clearSession);

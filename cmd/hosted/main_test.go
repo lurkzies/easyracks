@@ -12,7 +12,7 @@ func TestLoadConfig(t *testing.T) {
 	}{
 		{"default", nil, ":8080", false},
 		{"PORT", map[string]string{"PORT": "9000"}, ":9000", false},
-		{"explicit address wins", map[string]string{"PORT": "9000", "RACKPLANNER_ADDR": "127.0.0.1:7000"}, "127.0.0.1:7000", false},
+		{"explicit address wins", map[string]string{"PORT": "9000", "EASYRACKS_ADDR": "127.0.0.1:7000"}, "127.0.0.1:7000", false},
 		{"blank PORT is the default", map[string]string{"PORT": "  "}, ":8080", false},
 		{"PORT not a number", map[string]string{"PORT": "web"}, "", true},
 		{"PORT too big", map[string]string{"PORT": "70000"}, "", true},

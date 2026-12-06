@@ -5,6 +5,7 @@
 *.so
 *.dylib
 /rackplanner
+/easyracks
 /bin/
 
 # Test and coverage output

@@ -1,4 +1,4 @@
-// Command rack-planner-hosted is Rack Planner as deployed on a domain: the
+// Command easyracks-hosted is EasyRacks as deployed on a domain: the
 // same app as the self-hosted one, with security headers and graceful shutdown.
 package main
 
@@ -28,10 +28,10 @@ type config struct {
 	Addr string
 }
 
-// loadConfig reads RACKPLANNER_ADDR (a full listen address) or PORT (as set by
+// loadConfig reads EASYRACKS_ADDR (a full listen address) or PORT (as set by
 // most hosting platforms), defaulting to :8080 on every interface.
 func loadConfig(getenv func(string) string) (config, error) {
-	if addr := strings.TrimSpace(getenv("RACKPLANNER_ADDR")); addr != "" {
+	if addr := strings.TrimSpace(getenv("EASYRACKS_ADDR")); addr != "" {
 		return config{Addr: addr}, nil
 	}
 	port := strings.TrimSpace(getenv("PORT"))
@@ -49,7 +49,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("rack-planner-hosted", version)
+		fmt.Println("easyracks-hosted", version)
 		return
 	}
 
@@ -69,7 +69,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Printf("Rack Planner %s (hosted) listening on %s", version, ln.Addr())
+	log.Printf("EasyRacks %s (hosted) listening on %s", version, ln.Addr())
 	if err := server.Serve(ctx, server.NewHTTPServer(cfg.Addr, h, true), ln, 15*time.Second); err != nil {
 		log.Fatal(err)
 	}

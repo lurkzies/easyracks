@@ -1,4 +1,4 @@
-<h1 align="center">Rack Planner</h1>
+<h1 align="center">EasyRacks</h1>
 
 <p align="center">
   <b>Plan server racks in your browser: units, network cables, power cords and a power report.</b><br>
@@ -86,7 +86,7 @@ One codebase, three ways to run it. They share the same core and frontend; only 
 | | Standalone | Self-hosted | Hosted |
 |---|---|---|---|
 | For | one person, on their own computer | a team or a home lab, on their own server | the public site on a domain |
-| Binary | `rack-planner-desktop` (`.exe` on Windows) | `rack-planner` | `rack-planner-hosted` |
+| Binary | `easyracks-desktop` (`.exe` on Windows) | `easyracks` | `easyracks-hosted` |
 | Listens on | `127.0.0.1:47821` | `localhost:8080` | `:$PORT`, default `:8080` |
 | Extras | opens your browser; a second launch just reopens the running copy | `-dev` for frontend work | security headers (CSP, nosniff, no-referrer), stricter timeouts, graceful shutdown on SIGTERM |
 
@@ -97,8 +97,8 @@ One codebase, three ways to run it. They share the same core and frontend; only 
 Download the build for your system from the [latest release](../../releases/latest) (or build it, below) and run it:
 
 ```sh
-./rack-planner-desktop-linux-amd64          # Linux
-rack-planner-desktop-windows-amd64.exe      # Windows
+./easyracks-desktop-linux-amd64          # Linux
+easyracks-desktop-windows-amd64.exe      # Windows
 ```
 
 It opens http://127.0.0.1:47821 in your default browser. Leave the window open while you work; Ctrl+C quits. Your plan stays in the browser, so it's still there next time. The port is fixed on purpose: a browser keeps your plan per address, so a different port each launch would lose it. If something else uses the port, pick another with `-addr`, but keep using that same address. Flags: `-addr`, `-no-browser`, `-version`.
@@ -111,7 +111,7 @@ go run ./cmd/selfhost                       # then open http://localhost:8080
 
 | Flag | Default | Description |
 |---|---|---|
-| `-addr` | `$RACKPLANNER_ADDR`, else `localhost:8080` | Address to listen on. Use `:8080` to serve other computers. |
+| `-addr` | `$EASYRACKS_ADDR`, else `localhost:8080` | Address to listen on. Use `:8080` to serve other computers. |
 | `-dev` | off | Serve `web/` from disk, so frontend edits show up on reload without restarting |
 | `-version` | | Print the version and exit |
 
@@ -127,10 +127,10 @@ It speaks plain HTTP; put it behind your own reverse proxy for HTTPS.
 
 ```sh
 PORT=8080 go run ./cmd/hosted
-docker build -f deploy/Dockerfile --build-arg EDITION=hosted -t rack-planner-hosted .
+docker build -f deploy/Dockerfile --build-arg EDITION=hosted -t easyracks-hosted .
 ```
 
-Configuration is by environment: `PORT` (or `RACKPLANNER_ADDR` for a full address). Point your platform's health check at `/healthz`, and terminate TLS in front of it.
+Configuration is by environment: `PORT` (or `EASYRACKS_ADDR` for a full address). Point your platform's health check at `/healthz`, and terminate TLS in front of it.
 
 ### Building
 
@@ -178,9 +178,9 @@ core/                    the data model, validation and export building, and the
   presets/components.json  built-in presets (embedded in the binary)
 internal/server/         the HTTP side: the API, security headers, timeouts, graceful shutdown
 web/                     the frontend (embedded in the binary): index.html, style.css, app.js, geometry.js
-cmd/selfhost/            self-hosted server        -> rack-planner
-cmd/hosted/              hosted server             -> rack-planner-hosted
-cmd/desktop/             standalone application    -> rack-planner-desktop
+cmd/selfhost/            self-hosted server        -> easyracks
+cmd/hosted/              hosted server             -> easyracks-hosted
+cmd/desktop/             standalone application    -> easyracks-desktop
 deploy/                  Dockerfile and the self-hosting compose file
 Makefile                 build, dist, test and image targets
 ```

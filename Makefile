@@ -1,4 +1,4 @@
-# Rack Planner builds. Everything is plain Go with no cgo, so any target can be
+# EasyRacks builds. Everything is plain Go with no cgo, so any target can be
 # cross-compiled from any machine: `make dist` builds them all.
 
 GO      ?= go
@@ -7,9 +7,9 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 export CGO_ENABLED = 0
 
 # The three products. The standalone one is "desktop".
-SELFHOST := rack-planner
-HOSTED   := rack-planner-hosted
-DESKTOP  := rack-planner-desktop
+SELFHOST := easyracks
+HOSTED   := easyracks-hosted
+DESKTOP  := easyracks-desktop
 
 .PHONY: all test build dist checksums clean docker-selfhost docker-hosted FORCE
 FORCE:
@@ -30,9 +30,9 @@ build:
 	$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/$(DESKTOP) ./cmd/desktop
 
 # Release binaries for every product into dist/:
-#   standalone  rack-planner-desktop-{linux-amd64,linux-arm64,windows-amd64.exe}
-#   self-host   rack-planner-{linux-amd64,linux-arm64,windows-amd64.exe}
-#   hosted      rack-planner-hosted-{linux-amd64,linux-arm64}
+#   standalone  easyracks-desktop-{linux-amd64,linux-arm64,windows-amd64.exe}
+#   self-host   easyracks-{linux-amd64,linux-arm64,windows-amd64.exe}
+#   hosted      easyracks-hosted-{linux-amd64,linux-arm64}
 DIST_TARGETS := \
 	$(DESKTOP)-linux-amd64 $(DESKTOP)-linux-arm64 $(DESKTOP)-windows-amd64.exe \
 	$(SELFHOST)-linux-amd64 $(SELFHOST)-linux-arm64 $(SELFHOST)-windows-amd64.exe \
@@ -62,6 +62,6 @@ clean:
 # Container images (see deploy/Dockerfile). Use `make docker-selfhost DOCKER=podman` for Podman.
 DOCKER ?= docker
 docker-selfhost:
-	$(DOCKER) build -f deploy/Dockerfile --build-arg EDITION=selfhost --build-arg VERSION=$(VERSION) -t rack-planner:$(VERSION) .
+	$(DOCKER) build -f deploy/Dockerfile --build-arg EDITION=selfhost --build-arg VERSION=$(VERSION) -t easyracks:$(VERSION) .
 docker-hosted:
-	$(DOCKER) build -f deploy/Dockerfile --build-arg EDITION=hosted --build-arg VERSION=$(VERSION) -t rack-planner-hosted:$(VERSION) .
+	$(DOCKER) build -f deploy/Dockerfile --build-arg EDITION=hosted --build-arg VERSION=$(VERSION) -t easyracks-hosted:$(VERSION) .

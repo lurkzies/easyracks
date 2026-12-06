@@ -10,8 +10,8 @@ func TestDefaultAddr(t *testing.T) {
 		want string
 	}{
 		{"local only by default", nil, "localhost:8080"},
-		{"RACKPLANNER_ADDR", map[string]string{"RACKPLANNER_ADDR": ":9000"}, ":9000"},
-		{"blank is ignored", map[string]string{"RACKPLANNER_ADDR": "  "}, "localhost:8080"},
+		{"EASYRACKS_ADDR", map[string]string{"EASYRACKS_ADDR": ":9000"}, ":9000"},
+		{"blank is ignored", map[string]string{"EASYRACKS_ADDR": "  "}, "localhost:8080"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

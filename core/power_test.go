@@ -254,7 +254,7 @@ func TestFormatVersionIsFive(t *testing.T) {
 func TestExportFilenameStillWorks(t *testing.T) {
 	r := rack("r1", "Rack A")
 	got := ExportFilename(File{Type: TypeRack, Rack: &r}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
-	if got != "rack-planner-rack-rack-a-2026-12-03.json" {
+	if got != "easyracks-rack-rack-a-2026-12-03.json" {
 		t.Errorf("filename = %q", got)
 	}
 }

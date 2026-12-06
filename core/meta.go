@@ -57,11 +57,11 @@ func NewMeta(presets *Presets) Meta {
 }
 
 // ExportFilename names the download for an exported file, e.g.
-// "rack-planner-rack-rack-a-2026-12-01.json".
+// "easyracks-rack-rack-a-2026-12-01.json".
 func ExportFilename(f File, date time.Time) string {
 	what := string(f.Type)
 	if f.Rack != nil {
 		what += "-" + slug(f.Rack.Name)
 	}
-	return fmt.Sprintf("rack-planner-%s-%s.json", what, date.Format("2006-01-02"))
+	return fmt.Sprintf("easyracks-%s-%s.json", what, date.Format("2006-01-02"))
 }

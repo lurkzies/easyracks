@@ -55,7 +55,7 @@ func TestHTTP(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<title>Rack Planner</title>") {
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<title>EasyRacks</title>") {
 			t.Errorf("GET / = %d %q", resp.StatusCode, body)
 		}
 		if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
@@ -114,7 +114,7 @@ func TestHTTP(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status %d", resp.StatusCode)
 		}
-		if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, `filename="rack-planner-rack-rack-a-`) {
+		if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, `filename="easyracks-rack-rack-a-`) {
 			t.Errorf("Content-Disposition = %q", cd)
 		}
 		var f core.File

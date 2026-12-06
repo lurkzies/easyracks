@@ -24,6 +24,7 @@ First public pre-release.
 
 ### Security
 - A crafted PDU outlet count can no longer force a huge allocation during validation.
+- Validation messages are cut to 300 bytes, so a long string in a file is no longer repeated in every error.
 - Known unfixed issues are listed in [SECURITY.md](SECURITY.md).
 
 [Unreleased]: https://github.com/lurkzies/easyracks/compare/v0.1.0...HEAD
