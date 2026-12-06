@@ -1,0 +1,496 @@
+{
+  "type": "session",
+  "version": 5,
+  "components": [
+    {
+      "id": "c_nas",
+      "name": "Storage Array",
+      "category": "other",
+      "color": "#7c3aed",
+      "heightU": 2,
+      "nics": 4,
+      "psus": 2,
+      "psusC19": 0,
+      "powerW": 350,
+      "ports": [
+        {
+          "count": 2,
+          "role": "downlink",
+          "speed": "10G",
+          "medium": "fiber"
+        },
+        {
+          "count": 1,
+          "role": "oob",
+          "oob": "bmc",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 1,
+          "role": "downlink",
+          "speed": "1G",
+          "medium": "copper"
+        }
+      ]
+    },
+    {
+      "id": "c_fw",
+      "name": "Firewall",
+      "category": "other",
+      "color": "#dc2626",
+      "heightU": 1,
+      "nics": 6,
+      "psus": 1,
+      "psusC19": 0,
+      "powerW": 90,
+      "ports": [
+        {
+          "count": 1,
+          "role": "uplink",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 4,
+          "role": "downlink",
+          "speed": "1G",
+          "medium": "copper"
+        },
+        {
+          "count": 1,
+          "role": "oob",
+          "oob": "mgmt",
+          "speed": "1G",
+          "medium": "copper"
+        }
+      ]
+    }
+  ],
+  "racks": [
+    {
+      "id": "r_1",
+      "name": "Rack A",
+      "heightU": 24,
+      "placements": [
+        {
+          "id": "p_rt",
+          "componentId": "preset:cisco-isr4331",
+          "startU": 24,
+          "label": "edge-rtr"
+        },
+        {
+          "id": "p_fw",
+          "componentId": "c_fw",
+          "startU": 22,
+          "label": "fw-01"
+        },
+        {
+          "id": "p_sw1",
+          "componentId": "preset:cisco-c3850-48t",
+          "startU": 20,
+          "label": "core-sw1"
+        },
+        {
+          "id": "p_sw2",
+          "componentId": "preset:cisco-c3850-48t",
+          "startU": 19,
+          "label": "core-sw2"
+        },
+        {
+          "id": "p_web",
+          "componentId": "preset:hp-dl380-g6",
+          "startU": 14,
+          "label": "web-01"
+        },
+        {
+          "id": "p_db",
+          "componentId": "preset:hp-dl380-g6",
+          "startU": 11,
+          "label": "db-01"
+        }
+      ],
+      "pdus": [
+        {
+          "id": "d_a",
+          "side": "left",
+          "label": "PDU-A",
+          "feed": "A",
+          "c13": 12,
+          "c19": 2
+        },
+        {
+          "id": "d_b",
+          "side": "right",
+          "label": "PDU-B",
+          "feed": "B",
+          "c13": 12,
+          "c19": 2
+        }
+      ]
+    },
+    {
+      "id": "r_2",
+      "name": "Rack B",
+      "heightU": 24,
+      "placements": [
+        {
+          "id": "p_sw3",
+          "componentId": "preset:cisco-c3850-48t",
+          "startU": 23,
+          "label": "access-sw1"
+        },
+        {
+          "id": "p_app",
+          "componentId": "preset:hp-dl380-g6",
+          "startU": 18,
+          "label": "app-01"
+        },
+        {
+          "id": "p_nas",
+          "componentId": "c_nas",
+          "startU": 14,
+          "label": "nas-01"
+        }
+      ],
+      "pdus": [
+        {
+          "id": "d_c",
+          "side": "left",
+          "label": "PDU-C",
+          "feed": "A",
+          "c13": 8,
+          "c19": 1
+        },
+        {
+          "id": "d_d",
+          "side": "right",
+          "label": "PDU-D",
+          "feed": "B",
+          "c13": 8,
+          "c19": 1
+        }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "id": "l1",
+      "a": {
+        "placementId": "p_rt",
+        "port": 1
+      },
+      "b": {
+        "placementId": "p_fw",
+        "port": 1
+      }
+    },
+    {
+      "id": "l2",
+      "a": {
+        "placementId": "p_fw",
+        "port": 2
+      },
+      "b": {
+        "placementId": "p_sw1",
+        "port": 1
+      }
+    },
+    {
+      "id": "l3",
+      "a": {
+        "placementId": "p_sw1",
+        "port": 2
+      },
+      "b": {
+        "placementId": "p_sw2",
+        "port": 2
+      }
+    },
+    {
+      "id": "l4",
+      "a": {
+        "placementId": "p_sw1",
+        "port": 3
+      },
+      "b": {
+        "placementId": "p_web",
+        "port": 1
+      }
+    },
+    {
+      "id": "l5",
+      "a": {
+        "placementId": "p_sw2",
+        "port": 3
+      },
+      "b": {
+        "placementId": "p_web",
+        "port": 2
+      }
+    },
+    {
+      "id": "l6",
+      "a": {
+        "placementId": "p_sw1",
+        "port": 4
+      },
+      "b": {
+        "placementId": "p_db",
+        "port": 1
+      }
+    },
+    {
+      "id": "l7",
+      "a": {
+        "placementId": "p_sw2",
+        "port": 4
+      },
+      "b": {
+        "placementId": "p_db",
+        "port": 2
+      }
+    },
+    {
+      "id": "l8",
+      "a": {
+        "placementId": "p_sw1",
+        "port": 5
+      },
+      "b": {
+        "placementId": "p_sw3",
+        "port": 1
+      }
+    },
+    {
+      "id": "l9",
+      "a": {
+        "placementId": "p_sw3",
+        "port": 2
+      },
+      "b": {
+        "placementId": "p_app",
+        "port": 1
+      }
+    },
+    {
+      "id": "l10",
+      "a": {
+        "placementId": "p_sw3",
+        "port": 3
+      },
+      "b": {
+        "placementId": "p_nas",
+        "port": 3
+      }
+    },
+    {
+      "id": "l0",
+      "a": {
+        "placementId": "p_rt",
+        "port": 3
+      },
+      "b": {
+        "external": "ISP handoff"
+      }
+    }
+  ],
+  "powerLinks": [
+    {
+      "id": "w1",
+      "psu": {
+        "placementId": "p_rt",
+        "kind": "c13",
+        "index": 1
+      },
+      "outlet": {
+        "pduId": "d_a",
+        "index": 3
+      }
+    },
+    {
+      "id": "w2",
+      "psu": {
+        "placementId": "p_fw",
+        "kind": "c13",
+        "index": 1
+      },
+      "outlet": {
+        "pduId": "d_b",
+        "index": 3
+      }
+    },
+    {
+      "id": "w3",
+      "psu": {
+        "placementId": "p_sw1",
+        "kind": "c13",
+        "index": 1
+      },
+      "outlet": {
+        "pduId": "d_a",
+        "index": 4
+      }
+    },
+    {
+      "id": "w4",
+      "psu": {
+        "placementId": "p_sw1",
+        "kind": "c13",
+        "index": 2
+      },
+      "outlet": {
+        "pduId": "d_b",
+        "index": 4
+      }
+    },
+    {
+      "id": "w5",
+      "psu": {
+        "placementId": "p_sw2",
+        "kind": "c13",
+        "index": 1
+      },
+      "outlet": {
+        "pduId": "d_a",
+        "index": 5
+      }
+    },
+    {
+      "id": "w6",
+      "psu": {
+        "placementId": "p_sw2",
+        "kind": "c13",
+        "index": 2
+      },
+      "outlet": {
+        "pduId": "d_b",
+        "index": 5
+      }
+    },
+    {
+      "id": "w7",
+      "psu": {
+        "placementId": "p_web",
+        "kind": "c13",
+        "index": 1
+      },
+      "outlet": {
+        "pduId": "d_a",
+        "index": 6
+      }
+    },
+    {
+      "id": "w8",
+      "psu": {
+        "placementId": "p_web",
+        "kind": "c13",
+        "index": 2
+      },
+      "outlet": {
+        "pduId": "d_b",
+        "index": 6
+      }
+    },
+    {
+      "id": "w9",
+      "psu": {
+        "placementId": "p_db",
+        "kind": "c13",
+        "index": 1
+      },
+      "outlet": {
+        "pduId": "d_a",
+        "index": 7
+      }
+    },
+    {
+      "id": "w10",
+      "psu": {
+        "placementId": "p_db",
+        "kind": "c13",
+        "index": 2
+      },
+      "outlet": {
+        "pduId": "d_b",
+        "index": 7
+      }
+    },
+    {
+      "id": "w11",
+      "psu": {
+        "placementId": "p_sw3",
+        "kind": "c13",
+        "index": 1
+      },
+      "outlet": {
+        "pduId": "d_c",
+        "index": 3
+      }
+    },
+    {
+      "id": "w12",
+      "psu": {
+        "placementId": "p_sw3",
+        "kind": "c13",
+        "index": 2
+      },
+      "outlet": {
+        "pduId": "d_d",
+        "index": 3
+      }
+    },
+    {
+      "id": "w13",
+      "psu": {
+        "placementId": "p_app",
+        "kind": "c13",
+        "index": 1
+      },
+      "outlet": {
+        "pduId": "d_c",
+        "index": 4
+      }
+    },
+    {
+      "id": "w14",
+      "psu": {
+        "placementId": "p_app",
+        "kind": "c13",
+        "index": 2
+      },
+      "outlet": {
+        "pduId": "d_d",
+        "index": 4
+      }
+    },
+    {
+      "id": "w15",
+      "psu": {
+        "placementId": "p_nas",
+        "kind": "c13",
+        "index": 1
+      },
+      "outlet": {
+        "pduId": "d_c",
+        "index": 5
+      }
+    },
+    {
+      "id": "w16",
+      "psu": {
+        "placementId": "p_nas",
+        "kind": "c13",
+        "index": 2
+      },
+      "outlet": {
+        "pduId": "d_d",
+        "index": 5
+      }
+    }
+  ],
+  "settings": {
+    "slackMm": 300,
+    "rackGapMm": 1000
+  }
+}

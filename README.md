@@ -1,38 +1,83 @@
-# Rack Planner
+<h1 align="center">Rack Planner</h1>
 
-A small web app for planning server racks. Define your hardware, lay it out across one or more racks, and import or export everything as JSON.
+<p align="center">
+  <b>Plan server racks in your browser: units, network cables, power cords and a power report.</b><br>
+  Lay out your hardware, wire it up, and see what each rack draws and how long each cable must be.
+</p>
 
-This is a prototype: working state is kept in the browser, and a Go backend serves the page and validates files.
+<p align="center">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
+  <img alt="Go 1.27+" src="https://img.shields.io/badge/go-%E2%89%A51.27-00ADD8">
+  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-brightgreen">
+  <img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release-orange">
+</p>
 
-## Features
+<p align="center">
+  <img src="docs/img/rear-view.png" alt="The rear view of two racks with network cables and power cords" width="800">
+</p>
 
-- **Component library**: name, category, color, height (U), network ports, PSUs (how many plug into C13 outlets and how many need C19 outlets) and power draw. Built-in presets for common hardware, plus your own components (create, edit, duplicate, delete).
-- **Racks**: up to 50 racks, each 1 to 60U, standing side by side on a common floor. Each rack can be renamed, resized, duplicated (with everything in it), moved left or right, or deleted. With more than one rack, a bar above them shows totals: Us used and free and power across all racks.
-- **Rack layout**: place components with the add button on any empty U, or drag them from the library onto a rack. Placed components show their network ports and PSUs, and each rack's header shows its Us used and free and total power.
-- **Drag and drop**: drag a placed component to move it, within its rack or into another one; a preview shows where it will land and turns red if it won't fit. Escape cancels a drag, and the canvas scrolls when you drag near its edge. On touch screens, press and hold to pick something up.
-- **Placement editing**: click a placed component to label it (e.g. a hostname), move it to another rack or U, or remove it. Overlaps and components that don't fit are refused with a reason.
-- **Rear view**: switch between **Front** and **Rear** in the bar above the racks. The rear view shows every network port, grouped as the component defines them (a unit's name is hidden when its ports leave too little room, and shows on hover instead), the rack's side-mounted PDUs, and the network cables between ports. Placing and dragging work the same in both views.
-- **Port states**: in the rear view, ports, PSUs and outlets are dark when free, turn green when in use, and blue when hovered (as does the other end of their cable). A port's kind shows in its tooltip and in the link dialog. Network cables are all one neutral color; power cords take their PDU's color.
-- **Network links**: in the rear view, click a free port, then the port at the other end, to link them (in the same rack or across racks; Escape cancels). Each port takes one cable. Click a linked port to see or remove its link. Cables can be hidden with **Network cables**. The link dialog points out mismatched ends: copper to fiber, different speeds, or a serial console to an Ethernet port. Removing a component removes its links, and editing its ports can't remove a linked one.
-- **PDUs**: vertical (0U) power strips on the left or right side of a rack, as seen from the rear, up to 3 per side. Each has an optional label, an optional custom color, and a number of C13 and C19 outlets (up to 64 of each). A PDU runs the full height of its rack with its outlets spread evenly down it, wrapping into extra columns when they don't fit in one. In the rear view, use the **+** beside a rack to add one, or click a PDU to edit or delete it. The rack's header compares its PSUs with its outlets of each type and says how many are short.
-- **Network ports**: a component's ports are described in groups, each with a number of ports and a type: a downlink, an uplink, or an out-of-band management port (iDRAC, iLO, BMC/IPMI, a management port, or a serial console). Data and management ports can also have a speed (10 Mb/s to 400 GbE) and a medium (copper or fiber). Ports are numbered through the groups in order; when you edit a component's groups, its links stay on the same ports.
-- **Power cords**: in the rear view every PSU is shown, split evenly between the unit's left and right ends (an odd one goes on the left), and can be plugged into a PDU outlet of its own type (a C13 PSU into a C13 outlet, a C19 PSU into a C19 outlet). Click a PSU and then an outlet, or an outlet and then a PSU; the PSUs or outlets that would fit are picked out, and Escape cancels. A PDU can power units in other racks. Each PSU and outlet takes one cord. Cords are drawn in their PDU's color (lightened when it's too dark to see against the rack), and can be hidden with **Power cords**. Click a plugged-in PSU or outlet to see or unplug its cord. Removing a unit or PDU unplugs its cords, and a component's PSUs can't be reduced below one that's plugged in.
-- **Dragging cables**: in the rear view, drag from a free port, PSU or outlet to what it connects to: another free port for a network link, or an outlet or PSU of the same type for a power cord. A cable follows the pointer, and the target lights up green, or red with the reason it won't fit. Drag from one that's already connected to pick up that end of its cable and plug it in somewhere else; the far end stays put. Dragging an outlet along its PDU still rearranges the outlets; drag it out of the PDU to run a cord from it. Dropping anywhere else, or Escape, changes nothing, and the canvas scrolls when you drag near its edge.
-- **Connections in the edit dialogs**: clicking a placed unit or a PDU opens its dialog with a **Connections** section. Pick an interface (a network port or PSU, or a PDU outlet) from the dropdown and type, or pick from the suggestions, what it connects to, e.g. `core-sw · port 3` or `PDU-A · outlet 5`; clear it to disconnect. You can also type something outside the plan, like `ISP handoff` or `UPS 3`; saving then asks you to confirm, since it isn't a port, PSU or outlet in the plan. The interface shows as in use, and its tooltip and link dialog name what it connects to. **Edit all** lists every interface with its connection, to change many at once. Units are named by their label (or model), with their rack and U added when two share a name. Changes apply together when you save, and nothing is saved if any is a problem: a name that doesn't match, an outlet of the wrong type, or a port or outlet that's already in use.
-- **Power estimate**: the component dialog has a **Power estimate** section. Say what the wattage is (nameplate or PSU rating, datasheet maximum, or typical draw), pick a power class (it follows the category until you choose), add a measured or datasheet typical draw if you have one, for devices with redundant PSUs enter the rating of one PSU, and for PoE switches give the PoE budget and expected load. It shows **W_max** (the worst case, for pass/fail) and **W_typ** (an estimate for planning) with how confident the estimate is: Measured, Datasheet, or Derated (estimated from a factor). A unit's dialog can override the typical draw for that one unit. Passive gear is always 0 W. Only values that differ from the defaults are stored.
-- **Power report**: each rack's header shows its totals (W_max, W_typ and amps at your voltage), with the sum of the wattages as entered when that differs, and, once PDUs have a feed and PSUs are plugged in, a Green, Amber or Red status. **Power** opens the report: each PDU's normal load and its worst failover load (the survivor of an A/B pair carries every dual-corded device), as amps and a percent of its rating, against its usable capacity; warnings for devices not plugged into any PDU or left without power when a feed fails; and each device's W_max, W_typ and how sure the estimate is. Green means W_max fits when one feed fails; Amber means W_typ fits but W_max does not; Red means even W_typ does not. These are planning estimates, so check them against your electrical code and with your electrician. Devices plugged into a PDU in another rack load that PDU but count in their own rack's totals.
-- **Power settings**: **Power Settings** sets the voltage, phase, power factor, the usable share of a rating (80% by default, for continuous load), the default PDU rating and the PoE assumptions, and edits the table that derates a nameplate or datasheet-maximum wattage to a typical draw, with a source note for each row. Changes apply as you type, can be undone, are saved with the session, and everything works offline. Check the values against your local electrical code.
-- **Right-click menus**: right-click almost anything for a menu of what you can do with it; items that can't be used right now are greyed out with the reason. A **unit** (front or rear view): edit it or its component (a built-in component offers a copy instead), duplicate it into the nearest free spot, move it up or down one U, remove all its links or power cords, open the power report, or remove it. An **empty U**: add a component there. A **rack** (its header, frame or rails): edit, duplicate, move left or right, power report, add a PDU on either side, delete. A **PDU**: edit, set it to feed A or B, add another PDU on its side, unplug all its cords, delete. A free **port, PSU or outlet** (rear view): start or finish a connection, or edit the unit. A **library item**: edit, duplicate, delete (built-in components are read-only). The **canvas background**: create a rack or component, switch between the front and rear view, undo and redo, and open Cable Lengths and Power Settings. A **cable** has its own menu (see below). Every action is one undo step. Arrow keys, Home and End move through a menu, Enter chooses, Escape closes and returns focus; the ContextMenu key or Shift+F10 opens a menu on the focused item. The browser's own menu still appears in text fields and dialogs, and when you hold Shift.
-- **Cable routing and lengths**: hover a cable, or a connected port, PSU or outlet, to see both of its ends and how long it must be, in meters and feet, each rounded up. Lengths are estimates from standard rack dimensions (1U is 44.45 mm, a rack is 482.6 mm wide), not from how the page looks. Cables are routed automatically: within a rack they run along the nearer side, between racks up the side facing the other rack, across an overhead tray and down again. **Right-click a cable** (it has a generous click area, about 5 px either side), one of its handles, or any of its connected ports, PSUs or outlets for a menu: its details and length, **Route by hand** or **Route automatically**, and **Edit points**; it works even where the cable covers its ports. Because of that click area, to start a new cable from a port that another cable runs over, drag from the port or right-click it. Click an automatic cable, or one of its linked ports, to open its dialog, where **Route automatically** can also be ticked and unticked. Switching to manual keeps the current path as waypoints. Click a manual cable to show its handles; drag a handle to move it, drag the cable to add a point, double-click a handle (or press Delete on it) to remove one, and Escape cancels a drag. Every change can be undone. **Cable Lengths** sets the slack added at each end and the gap between racks, lists the cable to buy by type and length, and downloads a CSV of every cable. A cable with an end outside the plan is measured to the top of its rack.
-- **Outlet numbers**: in a PDU's dialog, choose whether its outlets are numbered **Ascending** (outlet 1 at the top) or **Descending** (outlet 1 at the bottom), and whether each number is printed above its outlet (**Show numbers**). Outlets are numbered ascending, with numbers shown, unless you change it. Numbers belong to positions, like the labels on a real PDU, so they stay put when outlets are rearranged. Outlets are named by these numbers everywhere: tooltips, the connections list, cord dialogs and messages.
-- **Outlet layout**: drag an outlet to another spot on its PDU (Escape cancels), or focus it and use the up and down arrow keys. Cords move with their outlets. Changing a PDU's outlet counts keeps the custom order, adding or removing outlets at the bottom; the PDU dialog can reset it to the default (C19s first).
-- **Undo and redo**: every change to the session can be undone and redone, up to 100 steps, with the **Undo** and **Redo** buttons or Ctrl+Z and Ctrl+Shift+Z or Ctrl+Y (⌘Z and ⌘⇧Z on a Mac). The buttons' tooltips and a message say what's being undone. Saving a dialog counts as one step, however much it changes. History lasts until the page is reloaded; text fields keep their own undo.
-- **Import/export**: export the component list, any single rack, or the whole session as JSON. Imports are validated by the server before anything changes.
-- **Autosave**: work is saved in the browser (localStorage) and survives a reload.
+- **Plan the whole rack.** Place units, side-mounted PDUs, network links and power cords, in front and rear views.
+- **Know what you need.** Per-rack power with A/B failover, and a list of cables to buy by type and length, in meters and feet.
+- **Your data stays yours.** Plans live in your browser and move around as plain JSON files you can keep in git. Nothing is uploaded and nothing needs an account.
+- **Runs anywhere.** One small program with no dependencies: run it on your own computer, on a server, or host it.
 
-## Requirements
+[Install](#1-install) · [Your first rack](#2-your-first-rack) · [Cheat sheet](#3-cheat-sheet) · [Editions](#editions) · [Docs](#documentation) · [Status](#project-status-and-what-has-been-tested)
 
-Go 1.27 or newer (see `go.mod`). There are no other dependencies: no Node, npm or frontend build step.
+---
+
+## 1. Install
+
+Pick one. You don't need to install anything else.
+
+| I want to... | Do this |
+| --- | --- |
+| just use it on my computer | Download the build for your system from the [latest release](../../releases/latest) and run it ([details](#standalone-windows-and-linux)) |
+| run it for a team or a home lab | `go run ./cmd/selfhost`, or Docker ([details](#self-hosted)) |
+| host it publicly | `go run ./cmd/hosted` behind your own HTTPS ([details](#hosted)) |
+| build it myself | `make build` ([details](#building)); needs [Go](https://go.dev/dl/) 1.27 or newer |
+
+Check a download against `SHA256SUMS` from the same release page:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS     # Linux; on Windows compare with: certutil -hashfile <file> SHA256
+```
+
+The standalone build opens http://127.0.0.1:47821 in your browser. That's all there is to installing.
+
+## 2. Your first rack
+
+1. **Add a rack.** Right-click the empty canvas and choose **Create rack…**, give it a name and a height.
+2. **Add hardware.** Click the add button on an empty U and pick a component, or drag one from the library onto the rack. Use **Create Component** in the sidebar for your own hardware.
+3. **See the back.** Switch to **Rear** above the racks. Every network port, PSU and PDU outlet is shown.
+4. **Connect things.** Click a free port, then the port at the other end to link them. Click a PSU and then an outlet to plug it in. Or drag a cable from one end to the other.
+5. **Check the power.** Open **Power** in a rack's header for each PDU's load and what happens when one feed fails, and **Cable Lengths** in the sidebar for what to buy.
+
+Everything is saved in your browser as you go. Use **Export Config** to keep a copy or share it, and **Import Config** to load one.
+
+<p align="center">
+  <img src="docs/img/front-view.png" alt="The front view of a rack with a context menu open on a unit" width="640">
+</p>
+
+## 3. Cheat sheet
+
+| I want to... | Do this |
+| --- | --- |
+| see everything I can do with something | right-click it (a unit, rack, PDU, port, cable, library item or the canvas) |
+| move a unit | drag it, or right-click it and choose **Move up / down** |
+| copy a unit or a whole rack | right-click it and choose **Duplicate** |
+| link two ports | rear view: click one free port, then the other (or drag between them) |
+| route a cable by hand | right-click the cable and choose **Route by hand**, then drag its handles |
+| undo or redo | Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y); ⌘ on a Mac |
+| cancel what I'm doing | Escape |
+| keep or share a plan | **Export Config** saves it as JSON; **Import Config** loads it again |
+| see how much power a rack needs | the totals in its header, or **Power** for the report |
+| get a list of cables to buy | **Cable Lengths**, which also downloads a CSV |
+
+## Documentation
+
+- [Features](docs/features.md): everything the app does, in detail
+- [File format](docs/file-format.md): the JSON files, limits, and how older versions are read
+- [API](docs/api.md): the server's endpoints
 
 ## Editions
 
@@ -49,7 +94,7 @@ One codebase, three ways to run it. They share the same core and frontend; only 
 
 ### Standalone (Windows and Linux)
 
-Download the build for your system from `dist/` (or build it, below) and run it:
+Download the build for your system from the [latest release](../../releases/latest) (or build it, below) and run it:
 
 ```sh
 ./rack-planner-desktop-linux-amd64          # Linux
@@ -99,11 +144,12 @@ make test         # go vet, go test, and the geometry tests if Node is installed
 
 `make dist VERSION=1.2.3` stamps the version (shown by `-version`). `make docker-selfhost` and `make docker-hosted` build the images (`DOCKER=podman` to use Podman).
 
+
 ## Tests
 
 ```sh
 go test ./...
-node --test web/      # optional: the cable-geometry tests, the only JavaScript tests
+node --test web/      # optional: the frontend helper tests (cable geometry, power, menus)
 ```
 
 ## Built-in presets
@@ -120,82 +166,7 @@ node --test web/      # optional: the cable-geometry tests, the only JavaScript 
 - All PSUs are C13.
 - Power is typical draw from the manufacturers' data sheets. The DL380 G6 figure is a full-load measurement of one configuration; real draw varies with CPU, memory and disks.
 
-Presets are read-only in the app; use **Duplicate** to make an editable copy. To change the list, edit `presets/components.json` and rebuild.
-
-## File format
-
-Every file has a `type` (`components`, `rack` or `session`) and a `version`:
-
-```json
-{
-  "type": "session",
-  "version": 5,
-  "components": [
-    { "id": "c_8f2a", "name": "Dell R750", "category": "server", "color": "#2563eb",
-      "heightU": 2, "nics": 5, "psus": 2, "psusC19": 0, "powerW": 800,
-      "ports": [
-        { "count": 4, "role": "downlink", "speed": "10G", "medium": "fiber" },
-        { "count": 1, "role": "oob", "oob": "idrac", "speed": "1G", "medium": "copper" }
-      ] }
-  ],
-  "racks": [
-    {
-      "id": "r_1", "name": "Rack A", "heightU": 42,
-      "placements": [
-        { "id": "p_01", "componentId": "c_8f2a", "startU": 10, "label": "web-01" },
-        { "id": "p_02", "componentId": "preset:cisco-c3850-48t", "startU": 42, "label": "sw-01" }
-      ],
-      "pdus": [
-        { "id": "d_01", "side": "left", "label": "PDU-A1", "c13": 20, "c19": 4 },
-        { "id": "d_02", "side": "right", "color": "#b91c1c", "c13": 2, "c19": 1, "outlets": ["c13", "c19", "c13"] }
-      ]
-    }
-  ],
-  "links": [
-    { "id": "l_01", "a": { "placementId": "p_01", "port": 1 }, "b": { "placementId": "p_02", "port": 1 },
-      "route": { "points": [ { "rack": "r_1", "x": -40, "y": 300 } ] } }
-  ],
-  "powerLinks": [
-    { "id": "w_01", "psu": { "placementId": "p_01", "kind": "c13", "index": 1 }, "outlet": { "pduId": "d_01", "index": 5 } }
-  ],
-  "settings": { "slackMm": 300, "rackGapMm": 1000 }
-}
-```
-
-- U1 is the bottom of a rack. A component placed at `startU` occupies `startU` through `startU + heightU - 1`.
-- A component's `ports` lists its network ports in groups: `count`, `role` (`downlink`, `uplink` or `oob`), for out-of-band ports `oob` (`idrac`, `ilo`, `bmc`, `mgmt` or `serial`), and optionally `speed` (`10M`, `100M`, `1G`, `2.5G`, `5G`, `10G`, `25G`, `40G`, `50G`, `100G`, `200G` or `400G`) and `medium` (`copper` or `fiber`). A serial console has no speed or medium. `nics` is the total of the groups. Files without `ports` treat all `nics` as downlinks.
-- A component's `psus` are PSUs that plug into C13 outlets, and `psusC19` those that need C19 outlets. Files without `psusC19` treat every PSU as C13.
-- A **session** lists its racks in display order (left to right) under `racks`.
-- A **components** file holds your own components only.
-- A **rack** file holds one rack under `rack`, plus the definitions of every component it uses, so it can be imported on its own.
-- **PDUs** are listed per rack under `pdus`. `side` is `left` or `right`, as seen from the rear; within a side they're listed from the rack outward. Each needs at least one outlet. `color` is optional (the default PDU color otherwise). `numbering` is `ascending` (the default) or `descending`, and `hideNumbers` stops the numbers being printed above the outlets (they're shown by default); numbering only changes how outlets are named, since outlets are always referred to by position from the top. `outlets` is an optional top-to-bottom order of `c13` and `c19` that must list exactly the PDU's outlets; without it, the C19s come first.
-- A PDU may also carry electrical details: `feed` (`A` or `B`, for an A/B pair), `ratingA` (input rating in amps, up to 1000; the session default applies when absent), `voltageV` and `phase` (override the session's), and `usableFraction` (usable share of the rating, only ever set explicitly; `1` means rated for continuous load, otherwise the session's 80% applies).
-- **Links** join two network ports, each given as a placement and a port numbered from 1 to its component's `nics`, counting through its port groups in order. A port can be in only one link. A session's links can span racks; a rack file holds only the links with both ends in that rack.
-- **Power links** (`powerLinks`) are power cords. A PSU is given by its placement, its type (`c13` or `c19`) and its number among that component's PSUs of that type, from 1; an outlet by its PDU and its position from the top, from 1. The outlet must be of the PSU's type, and each PSU and outlet takes one cord. A session's cords can span racks; a rack file holds only those whose PSU and PDU are both in that rack.
-- A link or power cord may have a `route`: the cable is routed by hand through `points`, each a waypoint `{ rack, x, y }` in millimetres on a rack of the file (`x` from the rack's left outer edge, so negative or above 482.6 is beside the rack; `y` up from the floor), at most 32. A cable without a `route` is routed automatically, and a `route` with no points runs straight between its ends.
-- A component's `powerW` is the wattage as entered. An optional `power` object says how to read it: `class` (`server`, `switch`, `poe-switch`, `firewall`, `storage`, `passive`, `other`; derived from the category when absent), `type` (`nameplate` the default, `datasheet-max`, or `typical`), `typicalW` with `typicalSource` (`measured` or `datasheet`), `pf` (power factor, above 0 up to 1), and for the `poe-switch` class `poe` (`budgetW`, `baseMaxW`, `baseTypW`, optional `expectedPdW`). Defaults live in the app, never in the file, so a component without `power` stays as it is. A placement may carry `power` too (`typicalW`, `typicalSource`, `expectedPdW`) to override one instance. The built-in presets are marked `typical`, since their wattages are typical draw.
-- A session's `settings` are `slackMm` (extra cable added at each end, 0 to 5000, default 300) and `rackGapMm` (the distance between neighbouring racks, 0 to 50000, default 1000). Only sessions have settings.
-- A session's `settings.power` holds the electrical assumptions: `voltageV` (100 to 600), `phase` (`single`, `three-wye` or `three-delta`), `pf` (default power factor), `usableFraction` (usable share of a rating for continuous load, 0.8), `normalFeedGuideline` (0.4), `defaultPduRatingA`, `poeEta`, `poeUnknownFraction`, and `factors`: per power class, `kNp` and `kMax` (how much of a nameplate or datasheet-maximum wattage a typical draw is, 0 to 1.5) with an editable `source` note. It is optional; the app fills in defaults for anything missing, and the passive class is always 0.
-- Either end of a link or power cord can instead be `{ "external": "ISP handoff" }`: text (up to 100 characters) naming something outside the plan. At most one end of each can be. A rack file counts external ends as part of the rack.
-- Rack, placement, PDU, link and power link IDs are unique across a file.
-- Categories: `server`, `switch`, `router`, `pdu`, `patch-panel`, `other`.
-- Older files are still accepted. A version 1 session had a single `rack` instead of `racks` and is upgraded on import; version 2 files have no PDUs, links or power cords; version 3 files have no routes or settings, so every cable is routed automatically; version 4 files have no `power` details, so each component's `powerW` is read as a nameplate figure. A file at version 5 is refused by older builds.
-
-What importing does:
-
-- **Session**: replaces everything (after asking, if you have work).
-- **Components**: merges into your library by ID; imported versions win. It's refused if it would break any of your racks.
-- **Rack**: adds the rack, its components, PDUs, links and power cords to your session. If a rack with the same name already exists, you're asked whether to replace that rack or add the import as a new one (named e.g. "Rack A (2)"). It's refused if its component definitions would break your other racks.
-- A component with a built-in preset's ID always uses the built-in definition. If the preset doesn't exist in this build, the component is imported as an ordinary one.
-
-## API
-
-| Endpoint | Description |
-|---|---|
-| `GET /healthz` | `{"status":"ok"}`, for load balancers and health checks |
-| `GET /api/meta` | Edition, format version, limits, categories and presets |
-| `POST /api/validate` | Checks any file; returns `{ ok, type, errors, normalized }` |
-| `POST /api/export?scope=components\|rack\|session` | Takes the current session and returns the requested file as a download. For a rack, add `&rack=<id>`. |
+Presets are read-only in the app; use **Duplicate** to make an editable copy. To change the list, edit `core/presets/components.json` and rebuild.
 
 ## Project layout
 
@@ -213,3 +184,37 @@ cmd/desktop/             standalone application    -> rack-planner-desktop
 deploy/                  Dockerfile and the self-hosting compose file
 Makefile                 build, dist, test and image targets
 ```
+
+## AI usage disclosure
+
+This project was built with the help of an AI coding assistant, [Claude Code](https://claude.com/claude-code) (Anthropic),
+working under the direction of the maintainer. The AI wrote or drafted the code, the tests and the documentation, and ran an
+automated security review of the repository. Commits that include AI-written work carry a `Co-Authored-By` trailer. The
+maintainer directed the work and is responsible for what is published here. If you find a mistake, please open an issue.
+
+## Project status and what has been tested
+
+This is an early pre-release. Please read this before relying on it:
+
+- **Tested by hand:** Linux, in Chromium and Firefox: the self-hosted and standalone builds, the front and rear views, linking,
+  power cords, cable routing, the power report, undo and redo, and import and export.
+- **Automated tests:** the Go packages (validation, the power model, the server, the launchers) and the pure frontend helpers
+  (cable geometry, power arithmetic, menus).
+- **Built but not run by hand:** the Windows build (cross-compiled), and the arm64 and hosted builds, and the Docker images.
+  Please report any problems.
+- **Not tested:** Safari, mobile browsers (touch drag is implemented but only lightly checked), screen readers, and very large
+  plans (the limits are in the [file format](docs/file-format.md)).
+- **Known security limitations** are listed in [SECURITY.md](SECURITY.md). The standalone edition is meant for a computer you
+  trust, and the hosted edition needs a rate limit in front of it.
+- **Power figures are planning estimates.** Check them against your electrical code and with your electrician. Presets use
+  typical draw from public data sheets, and real draw varies.
+
+The software is provided as is, without warranty (see [LICENSE](LICENSE)).
+
+## Contributing and licence
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Code and docs are [MIT](LICENSE) licensed.
+
+"Cisco", "Catalyst", "HP" and "ProLiant" are trademarks of their owners. This project is independent, not affiliated with or
+endorsed by them, and uses the names only to identify hardware. Figures come from the manufacturers' public data sheets.
