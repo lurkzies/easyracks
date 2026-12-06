@@ -189,6 +189,7 @@ type Placement struct {
 	Power *PlacementPower `json:"power,omitempty"`
 }
 
+// Rack is one rack: its height, the components placed in it and its PDUs.
 type Rack struct {
 	ID         string      `json:"id"`
 	Name       string      `json:"name"`
@@ -367,6 +368,7 @@ type File struct {
 	Settings   *Settings   `json:"settings,omitempty"` // sessions only
 }
 
+// Category is one of the component categories offered by /api/meta.
 type Category struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`

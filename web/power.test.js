@@ -124,7 +124,7 @@ test('legacy components (only a wattage) keep their old figure as W_max', () => 
   assert.equal(r.wMax, 800);
 });
 
-// ---- Step 2: amps, cord allocation, failover and status ----
+// ---- amps, cord allocation, failover and status ----
 
 const rackInput = (over = {}) => ({
   devices: JSON.parse(JSON.stringify(fixture.devices)),
@@ -312,7 +312,7 @@ test('analyzeRack does not mutate its input', () => {
   assert.equal(JSON.stringify(input), before);
 });
 
-// ---- Step 3: stored data ----
+// ---- stored data ----
 
 const legacy = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'testdata', 'legacy', 'session-v4.json'), 'utf8'));
 const presets = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'core', 'presets', 'components.json'), 'utf8')).components;
@@ -360,7 +360,7 @@ test('the presets are typical figures: W_typ is the old number and W_max is deri
   near(router.wMax, 42 / 0.65, 1e-9);
 });
 
-// ---- Step 4: settings ----
+// ---- settings ----
 
 test('sanitizeSettings: nothing given gives the defaults, which reproduce the fixture', () => {
   const s = P.sanitizeSettings(undefined);
@@ -433,7 +433,7 @@ test('settingsProblem: a message for the first bad field, or null', () => {
   assert.match(P.settingsProblem({ ...P.DEFAULT_SETTINGS, factors: { ...P.DEFAULT_SETTINGS.factors, server: { kNp: 0.5, kMax: 0.5, source: 'x'.repeat(201) } } }), /source/i);
 });
 
-// ---- Step 5: PDUs, cords and the state adapter ----
+// ---- PDUs, cords and the state adapter ----
 
 // Rebuild the reference rack as app state: components, one rack with two PDUs, and cords.
 function fixtureState() {
@@ -534,7 +534,7 @@ test('cross-rack cords: a device plugged into another rack\'s PDU loads that PDU
   near(b.pdus[0].normal.wMax, 0, W, 'rack B own PDU carries nothing');
 });
 
-// ---- Step 6: input forms ----
+// ---- input forms ----
 
 test('specProblem: a message for the first bad field of a component power object, or null', () => {
   assert.equal(P.specProblem(null), null);
@@ -581,7 +581,7 @@ test('a PoE switch with PoE details does not claim it fell back to the switch ro
   assert.equal(P.deviceWatts({ cls: 'poe-switch', enteredW: 100, enteredType: 'nameplate' }, settings).assumptions.length, 1);
 });
 
-// ---- Step 7: report formatting ----
+// ---- report formatting ----
 
 test('formatting: watts to the nearest watt, amps to two decimals, percent to a whole number', () => {
   assert.equal(P.formatW(3021.89), '3,022 W');

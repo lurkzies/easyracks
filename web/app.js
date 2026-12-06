@@ -2,6 +2,18 @@
 
 // Rack Planner frontend. All working state lives in app.state, is saved to
 // localStorage after every change, and the UI is re-rendered from it.
+//
+// One file, no build step; the pure logic lives in geometry.js, power.js and
+// menu.js, which have their own tests. Sections, in order (search for
+// "// ---- <name>"):
+//   state:      Persistence, Undo and redo, Lookups and rack geometry
+//   model:      Network links, Power cords, Cable lengths, PDUs
+//   power:      Power settings, estimate fields, per-unit power, Power report
+//   rendering:  DOM helpers, Network ports, Rendering, Cables, Manual routes
+//   menus:      Context menus, The menus, Export menu, Quick actions
+//   dialogs:    Racks, Component, Picker, Placement, Connections, PDU
+//   gestures:   Linking, Plugging in, Rearranging outlets, Dragging cables, Drag and drop
+//   files:      Import / export, Session, Startup
 
 const STORAGE_KEY = 'rackplanner.session';
 const VIEW_KEY = 'rackplanner.view';

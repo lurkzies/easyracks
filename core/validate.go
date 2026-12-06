@@ -20,11 +20,13 @@ type Presets struct {
 	byID map[string]Component
 }
 
+// Get returns the built-in component with the given ID.
 func (p *Presets) Get(id string) (Component, bool) {
 	c, ok := p.byID[id]
 	return c, ok
 }
 
+// LoadPresets parses and validates a presets file.
 func LoadPresets(data []byte) (*Presets, error) {
 	var f File
 	if err := json.Unmarshal(data, &f); err != nil {
