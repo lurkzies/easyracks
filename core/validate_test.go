@@ -2,9 +2,11 @@ package core
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testPresets(t *testing.T) *Presets {
@@ -239,6 +241,12 @@ func TestValidate(t *testing.T) {
 			withPower(power("w1", "p1", "c19", 1, "d1", 1))(f)
 			f.Racks[0].PDUs[0].Outlets = nil
 		}, ""},
+		{"power cords to two PDUs with different outlet orders", func(f *File) {
+			withPower(power("w1", "p1", "c13", 1, "d1", 1), power("w2", "p1", "c19", 1, "d2", 1), power("w3", "p1", "c13", 2, "d1", 3))(f)
+			f.Racks[0].PDUs = append(f.Racks[0].PDUs, PDU{ID: "d2", Side: "right", C13: 1, C19: 1})
+		}, ""},
+		{"second power cord to the wrong outlet type", withPower(power("w1", "p1", "c13", 1, "d1", 1), power("w2", "p1", "c13", 2, "d1", 2)),
+			"powerLinks[1]: a C13 PSU can't plug into a C19 outlet"},
 
 		{"PDUs", withPDUs(pdu("d1", "left", 24, 6), pdu("d2", "right", 0, 12)), ""},
 		{"three PDUs a side", withPDUs(pdu("d1", "left", 1, 0), pdu("d2", "left", 1, 0), pdu("d3", "left", 1, 0)), ""},
@@ -280,6 +288,67 @@ func TestValidate(t *testing.T) {
 				t.Errorf("want an error containing %q, got %v", tt.wantErr, errs)
 			}
 		})
+	}
+}
+
+func TestOutletOrderRefusesOutOfRangeCounts(t *testing.T) {
+	for _, d := range []PDU{
+		{C13: math.MaxInt},
+		{C19: math.MaxInt},
+		{C13: math.MaxInt, C19: math.MaxInt}, // the sum wraps around to a negative
+		{C13: MaxOutlets + 1},
+		{C19: MaxOutlets + 1},
+		{C13: -1, C19: 4},
+		{C13: 4, C19: -1},
+	} {
+		if got := outletOrder(d); got != nil {
+			t.Errorf("outletOrder(c13=%d, c19=%d) has %d outlets, want nil", d.C13, d.C19, len(got))
+		}
+	}
+	if got := outletOrder(PDU{C13: MaxOutlets, C19: MaxOutlets}); len(got) != 2*MaxOutlets {
+		t.Errorf("a PDU at the limit has %d outlets, want %d", len(got), 2*MaxOutlets)
+	}
+	if got := outletOrder(PDU{}); got == nil || len(got) != 0 {
+		t.Errorf("a PDU with no outlets gives %#v, want an empty list", got)
+	}
+}
+
+func TestPowerCordToPDUWithHugeOutletCount(t *testing.T) {
+	f := session([]Component{server()}, rack("r1", "Rack A", Placement{ID: "p1", ComponentID: "c1", StartU: 1}))
+	f.Racks[0].PDUs = []PDU{{ID: "d1", Side: "left", C19: math.MaxInt}}
+	f.PowerLinks = []PowerLink{power("w1", "p1", "c13", 1, "d1", 1)}
+	_, errs := Validate(f, testPresets(t))
+	if !hasErr(errs, "c19 must be between 0 and 64") {
+		t.Errorf("want the outlet count refused, got %v", errs)
+	}
+	// The PDU is already refused, so its cord adds nothing to the report.
+	for _, e := range errs {
+		if strings.HasPrefix(e, "powerLinks") {
+			t.Errorf("unexpected cord error: %s", e)
+		}
+	}
+}
+
+// Every cord to a PDU used to list the PDU's outlets again, which cost time
+// in proportion to cords times outlets.
+func TestManyPowerCordsToOnePDUAreQuick(t *testing.T) {
+	const entries, cords = 200_000, 10_000
+	f := session([]Component{server()}, rack("r1", "Rack A", Placement{ID: "p1", ComponentID: "c1", StartU: 1}))
+	d := PDU{ID: "d1", Side: "left", C13: MaxOutlets, Outlets: make([]string, entries)}
+	for i := range d.Outlets {
+		d.Outlets[i] = OutletC13
+	}
+	f.Racks[0].PDUs = []PDU{d}
+	for i := range cords {
+		f.PowerLinks = append(f.PowerLinks, power(fmt.Sprintf("w%d", i), "p1", "c13", 1, "d1", 1))
+	}
+	start := time.Now()
+	_, errs := Validate(f, testPresets(t))
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("validating %d cords to one PDU took %v", cords, took)
+	}
+	if !hasErr(errs, "outlets lists 200000 C13 and 0 C19, but the PDU has 64 and 0") {
+		t.Errorf("want the outlet list refused, got %v", errs)
 	}
 }
 

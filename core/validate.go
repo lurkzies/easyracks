@@ -53,6 +53,9 @@ type validator struct {
 	// and pdus each PDU ID to its PDU, so links can check their ends.
 	placed map[string]Component
 	pdus   map[string]PDU
+	// orders caches outletOrder by PDU ID, so a PDU's outlets are listed once
+	// however many cords end on it.
+	orders map[string][]string
 }
 
 func (v *validator) addf(path, format string, args ...any) {
@@ -104,7 +107,7 @@ func (v *validator) intRange(path, field string, n, min, max int) {
 func Validate(f File, presets *Presets) (File, []string) {
 	v := &validator{
 		rackIDs: map[string]bool{}, placementIDs: map[string]bool{}, pduIDs: map[string]bool{}, linkIDs: map[string]bool{},
-		placed: map[string]Component{}, pdus: map[string]PDU{},
+		placed: map[string]Component{}, pdus: map[string]PDU{}, orders: map[string][]string{},
 	}
 	out := File{Type: f.Type, Version: FormatVersion, Components: []Component{}}
 
@@ -669,7 +672,14 @@ func (v *validator) outlet(path string, r OutletRef) (string, bool) {
 		v.addf(path, "pduId %q does not match any PDU", r.PDUID)
 		return "", false
 	}
-	order := outletOrder(d)
+	order, done := v.orders[r.PDUID]
+	if !done {
+		order = outletOrder(d)
+		v.orders[r.PDUID] = order
+	}
+	if order == nil {
+		return "", false // the PDU's outlet counts are out of range, which is reported with the PDU
+	}
 	if r.Index < 1 || r.Index > len(order) {
 		v.addf(path, "index must be between 1 and %d (got %d)", len(order), r.Index)
 		return "", false
@@ -679,7 +689,12 @@ func (v *validator) outlet(path string, r OutletRef) (string, bool) {
 
 // outletOrder returns a PDU's outlet types from top to bottom: its own order
 // if that lists exactly its outlets, otherwise the C19s and then the C13s.
+// It returns nil, not an empty list, when either count is outside 0 to
+// MaxOutlets, so a count read from a file can't make it allocate without limit.
 func outletOrder(d PDU) []string {
+	if d.C13 < 0 || d.C13 > MaxOutlets || d.C19 < 0 || d.C19 > MaxOutlets {
+		return nil
+	}
 	n := map[string]int{}
 	for _, o := range d.Outlets {
 		n[o]++
