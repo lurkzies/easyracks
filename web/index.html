@@ -26,6 +26,8 @@
     <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
     <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+    <symbol id="i-cable" viewBox="0 0 24 24"><path d="M4 9V6h4v3M16 15v3h4v-3M6 9v3a3 3 0 0 0 3 3h6M4 9h4M16 15h4"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
   </svg>
 
@@ -39,12 +41,12 @@
       <nav class="actions" aria-label="EasyRacks actions">
         <h2 class="section-label">File</h2>
         <button id="btn-import" class="btn" type="button">
-          <svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import Config
+          <svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import config
         </button>
         <input id="import-file" type="file" accept=".json,application/json" hidden>
         <div class="menu-wrap">
           <button id="btn-export" class="btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">
-            <svg class="icon" aria-hidden="true"><use href="#i-export"/></svg>Export Config
+            <svg class="icon" aria-hidden="true"><use href="#i-export"/></svg>Export config
             <svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
           </button>
           <div id="export-menu" class="menu" role="menu" aria-label="Export" hidden></div>
@@ -52,18 +54,18 @@
 
         <h2 class="section-label">Build</h2>
         <button id="btn-create-rack" class="btn" type="button">
-          <svg class="icon" aria-hidden="true"><use href="#i-rack"/></svg>Create Rack
+          <svg class="icon" aria-hidden="true"><use href="#i-rack"/></svg>Create rack
         </button>
         <button id="btn-create-component" class="btn" type="button">
-          <svg class="icon" aria-hidden="true"><use href="#i-component"/></svg>Create Component
+          <svg class="icon" aria-hidden="true"><use href="#i-component"/></svg>Create component
         </button>
 
         <button id="btn-cables" class="btn" type="button">
-          <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Cable Lengths
+          <svg class="icon" aria-hidden="true"><use href="#i-cable"/></svg>Cable lengths
         </button>
 
         <button id="btn-power" class="btn" type="button">
-          <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Power Settings
+          <svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Power settings
         </button>
 
         <h2 class="section-label">Edit</h2>
@@ -84,7 +86,7 @@
 
       <footer class="sidebar-footer">
         <button id="btn-clear" class="btn btn-danger-ghost" type="button">
-          <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Clear Session
+          <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Clear session
         </button>
       </footer>
     </aside>
@@ -93,7 +95,7 @@
       <div id="canvas-empty" class="canvas-empty">
         <svg class="icon empty-mark" aria-hidden="true"><use href="#i-rack"/></svg>
         <h1>No rack yet</h1>
-        <p>Use <strong>Create Rack</strong> to start planning, or <strong>Import Config</strong> to open a saved file.</p>
+        <p>Use <strong>Create rack</strong> to start planning, or <strong>Import config</strong> to open a saved file.</p>
       </div>
       <div id="rack-view"></div>
     </main>

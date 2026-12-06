@@ -1305,8 +1305,8 @@ function canvasMenu() {
       { label: 'Undo', disabled: canUndo() ? '' : 'Nothing to undo.', run: undo },
       { label: 'Redo', disabled: undoHistory.redo.length ? '' : 'Nothing to redo.', run: redo },
       'sep',
-      { label: 'Cable Lengths\u2026', run: openCablesDialog },
-      { label: 'Power Settings\u2026', run: openPowerDialog },
+      { label: 'Cable lengths\u2026', run: openCablesDialog },
+      { label: 'Power settings\u2026', run: openPowerDialog },
     ],
   };
 }
@@ -1596,7 +1596,7 @@ function setDisabled(button, disabled, reason) {
 function renderLibrary() {
   $('#library').replaceChildren(
     ...[
-      hasRacks() ? el('p', { class: 'lib-hint' }, 'Drag a component onto a rack to place it.') : null,
+      hasRacks() ? el('p', { class: 'lib-hint' }, 'Drag a component onto a rack to place it') : null,
       libraryGroup('Built-in presets', app.meta.presets, true, app.metaLoaded ? 'No presets available.' : 'Loading…'),
       libraryGroup('Your components', app.state.components, false, 'None yet. Use Create Component to add one.'),
     ].filter(Boolean),
