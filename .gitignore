@@ -48,3 +48,7 @@ GEMINI.md
 # Build output
 /bin/
 /dist/
+
+# Local design notes and security reports (not published)
+/docs/power-calc/
+CLAUDE-SECURITY-*/
