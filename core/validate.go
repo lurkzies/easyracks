@@ -60,10 +60,24 @@ type validator struct {
 	orders map[string][]string
 }
 
+// shorten cuts a message to MaxErrorLen bytes, on a character boundary. Paths
+// and messages can contain strings from the file, so without a cut a few
+// megabytes of input would be repeated in every error about them.
+func shorten(msg string) string {
+	if len(msg) <= MaxErrorLen {
+		return msg
+	}
+	cut := MaxErrorLen
+	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut] + "…"
+}
+
 func (v *validator) addf(path, format string, args ...any) {
 	switch {
 	case len(v.errs) < maxErrors:
-		v.errs = append(v.errs, path+": "+fmt.Sprintf(format, args...))
+		v.errs = append(v.errs, shorten(path+": "+fmt.Sprintf(format, args...)))
 	case len(v.errs) == maxErrors:
 		v.errs = append(v.errs, "too many errors; stopped checking")
 	}

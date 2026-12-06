@@ -671,3 +671,24 @@ func TestRoutesAndSettings(t *testing.T) {
 		}
 	})
 }
+
+// A long string in the file ends up in the path of every error about it, so
+// errors must be shortened or one request would fan out into a huge response.
+func TestErrorsStayShortWhateverTheFileSays(t *testing.T) {
+	f := session([]Component{server()}, rack("r1", "Rack A"))
+	f.Racks[0].PDUs = []PDU{{ID: "d1", Label: strings.Repeat("x", 1<<20), Side: "x", Numbering: "x", Color: "zz", Feed: "x", RatingA: -1, Phase: "x"}}
+	_, errs := Validate(f, testPresets(t))
+	if len(errs) < 3 {
+		t.Fatalf("want several errors, got %v", errs)
+	}
+	total := 0
+	for _, e := range errs {
+		if n := len(e); n > MaxErrorLen+len("…") {
+			t.Errorf("error is %d bytes long, want at most %d", n, MaxErrorLen+len("…"))
+		}
+		total += len(e)
+	}
+	if total > 64<<10 {
+		t.Errorf("all errors together are %d bytes", total)
+	}
+}

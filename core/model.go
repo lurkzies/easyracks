@@ -11,12 +11,14 @@ const FormatVersion = 5
 
 // Limits shared by validation and the frontend (served via /api/meta).
 const (
-	MaxRacks    = 50
-	MaxRackU    = 60
-	MaxNICs     = 1024
-	MaxPSUs     = 32
-	MaxPowerW   = 100000
-	MaxNameLen  = 100
+	MaxRacks   = 50
+	MaxRackU   = 60
+	MaxNICs    = 1024
+	MaxPSUs    = 32
+	MaxPowerW  = 100000
+	MaxNameLen = 100
+	// MaxErrorLen is the longest validation message returned, in bytes.
+	MaxErrorLen = 300
 	MaxLabelLen = 64
 	MaxIDLen    = 64
 
