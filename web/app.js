@@ -1,6 +1,6 @@
 'use strict';
 
-// EasyRacks frontend. All working state lives in app.state, is saved to
+// easyRacks frontend. All working state lives in app.state, is saved to
 // localStorage after every change, and the UI is re-rendered from it.
 //
 // One file, no build step; the pure logic lives in geometry.js, power.js and
@@ -1294,7 +1294,7 @@ function libraryMenu(componentId) {
 function canvasMenu() {
   const rear = isRear();
   return {
-    title: 'EasyRacks',
+    title: 'easyRacks',
     detail: plural(app.state.racks.length, 'rack'),
     entries: [
       { label: 'Create rack\u2026', disabled: atRackLimit() ? `A session can have up to ${maxRacks()} racks.` : '', run: () => openRackDialog() },

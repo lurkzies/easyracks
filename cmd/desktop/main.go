@@ -1,4 +1,4 @@
-// Command easyracks-desktop is the standalone EasyRacks: one executable
+// Command easyracks-desktop is the standalone easyRacks: one executable
 // that starts the app on this computer and opens it in the default browser.
 package main
 
@@ -47,7 +47,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if running {
-		fmt.Printf("EasyRacks is already running at %s\n", url)
+		fmt.Printf("easyRacks is already running at %s\n", url)
 		if !*noBrowser {
 			openBrowser(url)
 		}
@@ -62,7 +62,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	fmt.Printf("EasyRacks %s is running at %s\nYour plan is saved in the browser. Press Ctrl+C to quit.\n", version, url)
+	fmt.Printf("easyRacks %s is running at %s\nYour plan is saved in the browser. Press Ctrl+C to quit.\n", version, url)
 	if !*noBrowser {
 		openBrowser(url)
 	}
@@ -115,10 +115,10 @@ func claim(addr string) (ln net.Listener, running bool, err error) {
 	if probeErr == nil && edition == server.EditionDesktop {
 		return nil, true, nil
 	}
-	return nil, false, fmt.Errorf("can't listen on %s (%v), and it isn't a running EasyRacks; pick another address with -addr", addr, err)
+	return nil, false, fmt.Errorf("can't listen on %s (%v), and it isn't a running easyRacks; pick another address with -addr", addr, err)
 }
 
-// probe asks whatever is listening on addr which EasyRacks edition it is.
+// probe asks whatever is listening on addr which easyRacks edition it is.
 func probe(addr string) (string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -143,7 +143,7 @@ func probe(addr string) (string, error) {
 		return "", err
 	}
 	if meta.Edition == "" {
-		return "", errors.New("not EasyRacks")
+		return "", errors.New("not easyRacks")
 	}
 	return meta.Edition, nil
 }

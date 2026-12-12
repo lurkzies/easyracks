@@ -1,4 +1,4 @@
-// Command easyracks-hosted is EasyRacks as deployed on a domain: the
+// Command easyracks-hosted is easyRacks as deployed on a domain: the
 // same app as the self-hosted one, with security headers and graceful shutdown.
 package main
 
@@ -69,7 +69,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Printf("EasyRacks %s (hosted) listening on %s", version, ln.Addr())
+	log.Printf("easyRacks %s (hosted) listening on %s", version, ln.Addr())
 	if err := server.Serve(ctx, server.NewHTTPServer(cfg.Addr, h, true), ln, 15*time.Second); err != nil {
 		log.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-# Self-host EasyRacks with Docker Compose:
+# Self-host easyRacks with Docker Compose:
 #   docker compose -f deploy/selfhost/compose.yml up -d --build
 # then open http://localhost:8080. Plans are kept in each person's browser, so
 # the container needs no volume and holds no data.

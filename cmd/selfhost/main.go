@@ -1,4 +1,4 @@
-// Command easyracks is the self-hostable EasyRacks server.
+// Command easyracks is the self-hostable easyRacks server.
 package main
 
 import (
@@ -47,6 +47,6 @@ func main() {
 	}
 
 	h := server.New(server.Options{WebFS: files, Presets: presets, Edition: server.EditionSelfHost})
-	log.Printf("EasyRacks %s running at http://%s", version, *addr)
+	log.Printf("easyRacks %s running at http://%s", version, *addr)
 	log.Fatal(server.NewHTTPServer(*addr, h, false).ListenAndServe())
 }

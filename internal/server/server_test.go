@@ -55,7 +55,7 @@ func TestHTTP(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<title>EasyRacks</title>") {
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<title>easyRacks</title>") {
 			t.Errorf("GET / = %d %q", resp.StatusCode, body)
 		}
 		if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {

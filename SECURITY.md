@@ -1,6 +1,6 @@
 # Security policy
 
-EasyRacks is a small Go server plus a browser frontend. It serves the page and validates JSON files you import or export.
+easyRacks is a small Go server plus a browser frontend. It serves the page and validates JSON files you import or export.
 It stores nothing on the server: your plan lives in your browser (localStorage). The hosted edition is meant to sit behind
 the operator's own TLS terminator. Treat plan files from untrusted people like any other input to a web app.
 

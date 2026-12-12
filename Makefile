@@ -1,4 +1,4 @@
-# EasyRacks builds. Everything is plain Go with no cgo, so any target can be
+# easyRacks builds. Everything is plain Go with no cgo, so any target can be
 # cross-compiled from any machine: `make dist` builds them all.
 
 GO      ?= go

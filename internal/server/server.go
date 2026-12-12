@@ -1,4 +1,4 @@
-// Package server is the HTTP side of EasyRacks: the embedded frontend and
+// Package server is the HTTP side of easyRacks: the embedded frontend and
 // the small JSON API behind it. It keeps no state; plans live in the browser.
 package server
 

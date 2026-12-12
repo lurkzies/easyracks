@@ -1,4 +1,4 @@
-# EasyRacks container image. Build from the repository root:
+# easyRacks container image. Build from the repository root:
 #   docker build -f deploy/Dockerfile --build-arg EDITION=selfhost -t easyracks .
 #   docker build -f deploy/Dockerfile --build-arg EDITION=hosted   -t easyracks-hosted .
 # EDITION picks the product: selfhost or hosted.

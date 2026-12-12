@@ -99,7 +99,7 @@ func TestClaim(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer other.Close()
-		go func() { // answers with something that isn't EasyRacks
+		go func() { // answers with something that isn't easyRacks
 			http.Serve(other, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("hi")) }))
 		}()
 		_, _, err = claim(other.Addr().String())

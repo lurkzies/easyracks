@@ -1,4 +1,4 @@
-<h1 align="center">EasyRacks</h1>
+<h1 align="center">easyRacks</h1>
 
 <p align="center">
   <b>Plan server racks in your browser: units, network cables, power cords and a power report.</b><br>
