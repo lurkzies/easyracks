@@ -1596,7 +1596,7 @@ function setDisabled(button, disabled, reason) {
 function renderLibrary() {
   $('#library').replaceChildren(
     ...[
-      hasRacks() ? el('p', { class: 'lib-hint' }, 'Drag a component onto a rack to place it') : null,
+      hasRacks() ? el('p', { class: 'lib-hint' }, 'Drag a component onto a rack') : null,
       libraryGroup('Built-in presets', app.meta.presets, true, app.metaLoaded ? 'No presets available.' : 'Loading…'),
       libraryGroup('Your components', app.state.components, false, 'None yet. Use Create Component to add one.'),
     ].filter(Boolean),

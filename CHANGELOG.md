@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-12
+
+An interface polish release. No file format or behaviour changes.
+
+### Changed
+- Sidebar and menu labels are sentence case ("Import config", "Create rack", "Cable lengths").
+- Section labels are quiet text instead of tracked capitals, and sidebar spacing now follows a 4px grid.
+- Cable lengths and Power settings have their own icons.
+- A rack's failover status is a dot with coloured text instead of an outlined pill.
+- Buttons fade their colours on hover, and focus rings on the rack hardware share one colour.
+- Screenshots in the README and docs are retaken in the dark theme.
+
 ## [0.1.0] - 2026-12-05
 
 First public pre-release.
@@ -27,5 +39,6 @@ First public pre-release.
 - Validation messages are cut to 300 bytes, so a long string in a file is no longer repeated in every error.
 - Known unfixed issues are listed in [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/lurkzies/easyracks/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/lurkzies/easyracks/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/lurkzies/easyracks/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/lurkzies/easyracks/releases/tag/v0.1.0
